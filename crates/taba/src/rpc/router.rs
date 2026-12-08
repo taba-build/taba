@@ -150,14 +150,10 @@ impl Router {
     }
 
     /// Replies to a call.
-    pub(crate) fn call(
-        &self,
-        name: &str,
-        request: &RawValue,
-    ) -> impl Future<Output = Kind> + Send + use<> {
+    pub(crate) async fn call(&self, name: &str, request: &RawValue) -> Kind {
         match self.handlers.get(name) {
-            Some(Erased::Call(call)) => call(request),
-            _ => ready(Kind::unknown(name.to_string())).boxed(),
+            Some(Erased::Call(call)) => call(request).await,
+            _ => Kind::unknown(name.to_string()),
         }
     }
 
