@@ -21,5 +21,6 @@ export interface AsyncIteratorOptions {
 /** Calls the procedure `name`. */
 export const call: Session["call"] = (...args) => session().call(...args);
 
-/** Subscribes to the procedure `name`, until `signal` aborts or its stream ends. */
-export const subscribe: Session["subscribe"] = (...args) => session().subscribe(...args);
+/** Returns an async iterator over the procedure `name`. */
+export const asyncIterator: Session["asyncIterator"] = (...args) =>
+  session().asyncIterator(...args);

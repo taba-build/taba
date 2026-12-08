@@ -130,7 +130,7 @@ async function call<T, E>(
   }
 }
 
-async function* subscribe<T, E>(
+async function* asyncIterator<T, E>(
   name: string,
   request: serde_json.value.Value.Input,
   { signal }: AsyncIteratorOptions,
@@ -189,7 +189,7 @@ async function polls() {
 
 // main frame only, preventing iframes from affecting the page's session
 if (window.top === window) {
-  const instance = Object.freeze({ call, subscribe }) satisfies Session;
+  const instance = Object.freeze({ call, asyncIterator }) satisfies Session;
   Object.defineProperty(globalThis, SESSION, { value: instance });
   invoke<taba.rpc.sessions.SessionId>("taba::connect")
     .then((id) => {

@@ -12,7 +12,7 @@ export type Session = {
     options?: CallOptions,
   ) => Promise<Result<T, E>>;
 
-  subscribe: <T, E>(
+  asyncIterator: <T, E>(
     name: string,
     request: serde_json.value.Value.Input,
     options: AsyncIteratorOptions,

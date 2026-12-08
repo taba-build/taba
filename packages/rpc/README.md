@@ -8,7 +8,7 @@ pnpm add @taba-build/rpc
 ```
 
 ```ts
-import { call, subscribe } from "@taba-build/rpc";
+import { asyncIterator, call } from "@taba-build/rpc";
 
 const { value: drills } = await call<number, never>("game::Buy", { generator: "Drill" });
 
@@ -16,12 +16,12 @@ const sold = await call<number, string>("game::Sell", { price: 40 });
 if (sold.ok) console.log(sold.value);
 
 const controller = new AbortController();
-const ores = subscribe<number, never>("game::Ore", null, { signal: controller.signal });
+const ores = asyncIterator<number, never>("game::Ore", null, { signal: controller.signal });
 for await (const { value: ore } of ores) {
   console.log(ore);
 }
 
-const prices = subscribe<number, string>("game::Prices", null, { signal: controller.signal });
+const prices = asyncIterator<number, string>("game::Prices", null, { signal: controller.signal });
 for await (const price of prices) {
   if (price.ok) console.log(price.value);
 }

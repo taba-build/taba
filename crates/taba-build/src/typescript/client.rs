@@ -394,7 +394,7 @@ fn caller<'a>(ast: &AstBuilder<'a>, procedure: &procedure::Declaration) -> State
 fn session(procedure: &procedure::Declaration) -> (&'static str, &'static str) {
     match procedure.reply {
         ReplyShape::Once(_) => ("call", "$call"),
-        ReplyShape::AsyncIter(_) => ("subscribe", "$subscribe"),
+        ReplyShape::AsyncIter(_) => ("asyncIterator", "$asyncIterator"),
     }
 }
 
