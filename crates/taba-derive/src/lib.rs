@@ -60,7 +60,7 @@
 //! [field]: https://serde.rs/field-attrs.html
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-use std::iter;
+use std::ptr;
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
@@ -84,13 +84,15 @@ use syn::{
 /// Describes what `#[derive(Serialize)]` writes, from the same [attributes](crate#attributes).
 #[proc_macro_derive(Output, attributes(serde, taba))]
 pub fn output(input: TokenStream) -> TokenStream {
-    derive(Direction::Output, parse_macro_input!(input))
+    let expanded = derive(Direction::Output, parse_macro_input!(input));
+    expanded.unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// Describes what `#[derive(Deserialize)]` reads, from the same [attributes](crate#attributes).
 #[proc_macro_derive(Input, attributes(serde, taba))]
 pub fn input(input: TokenStream) -> TokenStream {
-    derive(Direction::Input, parse_macro_input!(input))
+    let expanded = derive(Direction::Input, parse_macro_input!(input));
+    expanded.unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 #[derive(Copy, Clone)]
@@ -225,38 +227,120 @@ impl Direction {
     }
 }
 
-fn derive(direction: Direction, mut input: DeriveInput) -> TokenStream {
+/// Reports every mistake before writing any code, like serde's derives.
+fn derive(direction: Direction, mut input: DeriveInput) -> syn::Result<Tokens> {
     // serde's parser requires its private module (serde_derive_internals)
     let private = syn::Ident::new("__private", Span::call_site());
     replace_receiver(&mut input);
     let mut itself = Itself { ident: input.ident.clone(), swapped: None };
     itself.visit_data_mut(&mut input.data);
-    let serde = Ctxt::new();
-    let container = Container::from_ast(&serde, &input, Derive::from(direction), &private);
-    if let Err(error) = serde.check() {
-        return error.to_compile_error().into();
-    }
-    let container = container.expect("serde's parser reports an error whenever it returns none");
 
     let ctxt = Ctxt::new();
-    let expander = Expander { ctxt: &ctxt, direction, container: &container };
-    let expanded = expander.expand(itself.swapped);
-    match ctxt.check() {
-        Ok(()) => expanded.into(),
-        Err(error) => error.to_compile_error().into(),
+    let container = Container::from_ast(&ctxt, &input, Derive::from(direction), &private);
+    let Some(container) = container else {
+        // serde's parser reports an error whenever it returns none
+        return Err(ctxt.check().unwrap_err());
+    };
+    let taba = Taba::from_ast(&ctxt, direction, &container);
+    let expander = Expander::new(&ctxt, direction, &container, &taba);
+    ctxt.check()?;
+
+    Ok(expander.expand(itself.swapped))
+}
+
+struct Taba<'a> {
+    container: Option<syn::Type>,
+    fields: Vec<(&'a syn::Field, syn::Type)>,
+}
+
+impl<'a> Taba<'a> {
+    fn from_ast(ctxt: &Ctxt, direction: Direction, container: &Container<'a>) -> Self {
+        let fields: Vec<&Field> = match &container.data {
+            Data::Struct(_, fields) => fields.iter().collect(),
+            Data::Enum(variants) => {
+                for variant in variants {
+                    if variant.original.attrs.iter().any(|attr| attr.path().is_ident("taba")) {
+                        let message = "`#[taba(...)]` on a variant isn't supported";
+                        ctxt.error_spanned_by(variant.original, message);
+                    }
+                }
+                variants.iter().flat_map(|variant| &variant.fields).collect()
+            }
+        };
+
+        let fields = fields.into_iter().filter_map(|field| {
+            let ty = stand_in(ctxt, direction, &field.original.attrs)?;
+            Some((field.original, ty))
+        });
+        Self {
+            container: stand_in(ctxt, direction, &container.original.attrs),
+            fields: fields.collect(),
+        }
+    }
+
+    fn field(&self, field: &Field) -> Option<&syn::Type> {
+        let mut fields = self.fields.iter();
+        fields.find(|(original, _)| ptr::eq(*original, field.original)).map(|(_, ty)| ty)
     }
 }
 
+/// The type `#[taba(...)]` names.
+///
+/// Only its JSON is the same.
+fn stand_in(ctxt: &Ctxt, direction: Direction, attrs: &[Attribute]) -> Option<syn::Type> {
+    let mut stand_in = None;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("taba")) {
+        let parsed = attr.parse_nested_meta(|meta| {
+            let keys = ["with", "serialize_with", "deserialize_with"];
+            if !keys.iter().any(|key| meta.path.is_ident(key)) {
+                return Err(meta.error("unknown `taba` attribute"));
+            }
+            let ty: syn::Type = meta.value()?.parse::<LitStr>()?.parse()?;
+            let applies = meta.path.is_ident("with") || meta.path.is_ident(direction.with_key());
+            if !applies {
+                return Ok(());
+            }
+            if stand_in.is_some() {
+                let key = meta.path.require_ident()?;
+                return Err(meta.error(format!("duplicate `taba` attribute `{key}`")));
+            }
+            stand_in = Some(ty);
+            Ok(())
+        });
+        if let Err(error) = parsed {
+            ctxt.syn_error(error);
+        }
+    }
+    stand_in
+}
+
+fn present<'a>(direction: Direction, data: &'a Data<'a>) -> Vec<&'a Field<'a>> {
+    let fields: Vec<&[Field]> = match data {
+        Data::Struct(_, fields) => vec![fields],
+        Data::Enum(variants) => variants
+            .iter()
+            .filter(|variant| !direction.skips_variant(&variant.attrs))
+            .map(|variant| &*variant.fields)
+            .collect(),
+    };
+    let fields = fields.into_iter().flatten();
+    fields.filter(|field| !direction.skips(&field.attrs)).collect()
+}
+
 struct Expander<'a> {
-    ctxt: &'a Ctxt,
     direction: Direction,
     container: &'a Container<'a>,
+    taba: &'a Taba<'a>,
+    source: Source<'a>,
+
+    /// The type parameters its TypeScript declaration takes, in order.
+    parameters: Vec<Ident>,
 }
 
 /// Where a type's JSON comes from.
 enum Source<'a> {
     /// A type `#[taba(...)]` names, on the type or a transparent type's field.
-    StandIn(Box<syn::Type>),
+    StandIn(&'a syn::Type),
 
     /// serde's `into`, `from` or `try_from` type, or a transparent type's field.
     Through(&'a syn::Type),
@@ -265,22 +349,127 @@ enum Source<'a> {
     Own(&'a Data<'a>),
 }
 
-impl Expander<'_> {
+impl<'a> Expander<'a> {
+    fn new(
+        ctxt: &Ctxt,
+        direction: Direction,
+        container: &'a Container<'a>,
+        taba: &'a Taba<'a>,
+    ) -> Self {
+        let transparent = container.data.all_fields().find(|field| field.attrs.transparent());
+        let converted = direction.converted(&container.attrs);
+        let (source, described): (_, Vec<_>) = match (&taba.container, converted, transparent) {
+            (Some(ty), _, _) => (Source::StandIn(ty), Vec::new()),
+            (None, Some(ty), _) => (Source::Through(ty), Vec::new()),
+            (None, None, Some(field)) => match taba.field(field) {
+                Some(ty) => (Source::StandIn(ty), vec![field]),
+                None => (Source::Through(field.ty), vec![field]),
+            },
+            (None, None, None) => {
+                (Source::Own(&container.data), present(direction, &container.data))
+            }
+        };
+
+        // the bare identifiers in the types the shape is built from
+        let mut mentions = Mentions(Vec::new());
+        match source {
+            Source::StandIn(ty) | Source::Through(ty) => mentions.visit_type(ty),
+            Source::Own(_) => {
+                for field in &described {
+                    mentions.visit_type(taba.field(field).unwrap_or(field.ty));
+                }
+            }
+        }
+
+        let generics = container.generics;
+        for param in generics.const_params().filter(|param| mentions.0.contains(&param.ident)) {
+            let message = "a const parameter in the JSON isn't supported: TypeScript has none";
+            ctxt.error_spanned_by(param, message);
+        }
+        let used = generics.type_params().filter(|param| mentions.0.contains(&param.ident));
+        let parameters = used.map(|param| param.ident.clone()).collect();
+
+        for field in described {
+            if direction.hides(&field.attrs) && taba.field(field).is_none() {
+                let key = direction.with_key();
+                let message = format!(
+                    "serde's `with` or `{key}` hides this field's JSON: name a type with the same \
+                     JSON under the matching key, like `#[taba(with = \"String\")]`"
+                );
+                ctxt.error_spanned_by(field.original, message);
+            }
+        }
+
+        let expander = Self { direction, container, taba, source, parameters };
+        expander.refuse(ctxt);
+        expander
+    }
+
+    /// Refuses a type the derive can't describe.
+    fn refuse(&self, ctxt: &Ctxt) {
+        let container = self.container;
+        let original = container.original;
+        if container.attrs.remote().is_some() {
+            ctxt.error_spanned_by(original, "`remote` isn't supported yet");
+        }
+        if !matches!(container.attrs.identifier(), Identifier::No) {
+            ctxt.error_spanned_by(original, "identifier enums aren't supported yet");
+        }
+        let tagged = !matches!(container.attrs.tag(), TagType::None);
+        if tagged && let Data::Enum(variants) = &container.data {
+            for variant in variants.iter().filter(|variant| variant.attrs.untagged()) {
+                let message = "`untagged` on a variant of a tagged enum isn't supported yet";
+                ctxt.error_spanned_by(variant.original, message);
+            }
+        }
+
+        let Source::Own(data) = self.source else { return };
+        match data {
+            Data::Enum(variants) => {
+                for variant in variants {
+                    if self.direction.hides_variant(&variant.attrs) {
+                        let message = "`with` on a variant isn't supported";
+                        ctxt.error_spanned_by(variant.original, message);
+                    }
+                    if !self.direction.skips_variant(&variant.attrs) {
+                        self.refuse_fields(ctxt, variant.style, &variant.fields);
+                    }
+                }
+            }
+            Data::Struct(style, fields) => self.refuse_fields(ctxt, *style, fields),
+        }
+    }
+
+    fn refuse_fields(&self, ctxt: &Ctxt, style: Style, fields: &[Field]) {
+        if matches!(style, Style::Newtype) && self.direction.skips(&fields[0].attrs) {
+            // a newtype has only one field
+            let message = "`skip` on a newtype's field isn't supported";
+            ctxt.error_spanned_by(fields[0].original, message);
+        }
+
+        for field in self.present(fields) {
+            if matches!(style, Style::Tuple) && self.direction.skips_if(&field.attrs) {
+                // skipping a tuple element shifts later positions
+                let message = "`skip_serializing_if` on a tuple field isn't supported";
+                ctxt.error_spanned_by(field.original, message);
+            }
+            if field.attrs.flatten() && self.direction.rejects(&self.container.attrs) {
+                let message = "`flatten` with `deny_unknown_fields` isn't supported";
+                ctxt.error_spanned_by(field.original, message);
+            }
+        }
+    }
+
     /// The derive's output.
     ///
     /// `itself` is the name the type's references to itself were swapped for, if it has any.
     fn expand(&self, itself: Option<Ident>) -> Tokens {
-        self.refuse_unsupported();
-        self.check_taba();
-
-        let source = self.source();
-        let parameters = self.parameters(&source);
-        let named = named(self.container.generics, &parameters);
-        let reference = self.reference(&named, &parameters);
-        let named_fn = self.named_fn(&source, &parameters);
-        let itself = itself.map(|itself| self.itself(&itself, &parameters, &reference));
-        let trait_impl = self.trait_impl(&source, &parameters, &reference);
-        let request = self.request(&parameters, &named);
+        let named = named(self.container.generics, &self.parameters);
+        let reference = self.reference(&named);
+        let named_fn = self.named_fn();
+        let itself = itself.map(|itself| self.itself(&itself, &reference));
+        let trait_impl = self.trait_impl(&reference);
+        let request = self.request(&named);
         quote! {
             const _: () = {
                 use ::taba::__private::typescript as _taba;
@@ -294,18 +483,19 @@ impl Expander<'_> {
     }
 
     /// The block-local `named`, which returns the type's `Named`.
-    fn named_fn(&self, source: &Source, parameters: &[Ident]) -> Tokens {
+    fn named_fn(&self) -> Tokens {
         let container = self.container;
         let generics = container.generics;
         let lifetimes: Vec<_> = generics.lifetimes().map(|param| &param.lifetime).collect();
         let type_params: Vec<_> = generics.type_params().map(|param| &param.ident).collect();
         let consts = generics.const_params().map(|param| &param.ident);
         let const_types = generics.const_params().map(|param| &param.ty);
+        let parameters = &self.parameters;
         let name = container.ident.unraw().to_string();
         let names = parameters.iter().map(|parameter| parameter.unraw().to_string());
         let docs = docs(&container.original.attrs);
         let direction = self.direction;
-        let shape = self.shape(source);
+        let shape = self.shape();
         let location = location(container.ident.span());
         quote! {
             fn named<#(#lifetimes,)* #(#type_params,)* #(const #consts: #const_types),*>()
@@ -331,8 +521,9 @@ impl Expander<'_> {
     }
 
     /// `__Itself`, which stands in for the type in its own fields.
-    fn itself(&self, itself: &Ident, parameters: &[Ident], reference: &Tokens) -> Tokens {
+    fn itself(&self, itself: &Ident, reference: &Tokens) -> Tokens {
         let path = self.direction.trait_path();
+        let parameters = &self.parameters;
         let mut generics = self.container.generics.clone();
         for param in generics.type_params_mut() {
             param.bounds = parse_quote!(?Sized);
@@ -355,15 +546,16 @@ impl Expander<'_> {
     }
 
     /// The `Input` or `Output` impl.
-    fn trait_impl(&self, source: &Source, parameters: &[Ident], reference: &Tokens) -> Tokens {
+    fn trait_impl(&self, reference: &Tokens) -> Tokens {
         let ident = &self.container.ident;
         let path = self.direction.trait_path();
+        let parameters = &self.parameters;
         let (impl_generics, ty_generics, where_clause) = self.container.generics.split_for_impl();
         let predicates = where_clause.map(|clause| &clause.predicates);
-        let inner = self.inner(source);
-        let inner_bound = self.inner_bound(inner.as_ref(), parameters);
-        let optional = self.optional(source);
-        let tagged = self.tagged(inner.as_ref());
+        let inner = self.inner();
+        let inner_bound = self.inner_bound(inner);
+        let optional = self.optional();
+        let tagged = self.tagged(inner);
         quote! {
             impl #impl_generics #path for #ident #ty_generics
             where
@@ -379,8 +571,8 @@ impl Expander<'_> {
     }
 
     /// The `Request` impl, for a type that isn't generic in TypeScript.
-    fn request(&self, parameters: &[Ident], named: &Tokens) -> Option<Tokens> {
-        let (Direction::Input, []) = (self.direction, parameters) else { return None };
+    fn request(&self, named: &Tokens) -> Option<Tokens> {
+        let (Direction::Input, []) = (self.direction, &*self.parameters) else { return None };
         let ident = &self.container.ident;
         let (impl_generics, ty_generics, where_clause) = self.container.generics.split_for_impl();
         Some(quote! {
@@ -394,98 +586,24 @@ impl Expander<'_> {
     }
 
     /// A reference to the type, with each parameter it uses as an argument.
-    fn reference(&self, named: &Tokens, parameters: &[Ident]) -> Tokens {
-        let arguments = parameters.iter().map(|parameter| self.direction.shape(parameter));
+    fn reference(&self, named: &Tokens) -> Tokens {
+        let arguments = self.parameters.iter().map(|parameter| self.direction.shape(parameter));
         quote!(_taba::Shape::Reference(#named, &[#(#arguments),*]))
     }
 
     /// The bound the items taken from `inner` need at the real parameters.
     ///
     /// `BTreeMap<T, u32>: Input` also needs `T: Key`.
-    fn inner_bound(&self, inner: Option<&syn::Type>, parameters: &[Ident]) -> Option<Tokens> {
+    fn inner_bound(&self, inner: Option<&syn::Type>) -> Option<Tokens> {
         let inner = inner?;
         let path = self.direction.trait_path();
         // without parameters the bound adds nothing, and rustc would report a missing impl twice
-        (!parameters.is_empty()).then(|| quote!(#inner: #path,))
+        (!self.parameters.is_empty()).then(|| quote!(#inner: #path,))
     }
 
-    /// The type parameters its TypeScript declaration takes, in order.
-    fn parameters(&self, source: &Source) -> Vec<Ident> {
-        let mentioned = self.mentioned(source);
-        let generics = self.container.generics;
-        for param in generics.const_params().filter(|param| mentioned.contains(&param.ident)) {
-            let message = "a const parameter in the JSON isn't supported: TypeScript has none";
-            self.ctxt.error_spanned_by(param, message);
-        }
-        let used = generics.type_params().filter(|param| mentioned.contains(&param.ident));
-        used.map(|param| param.ident.clone()).collect()
-    }
-
-    /// The bare identifiers in the types the shape is built from.
-    fn mentioned(&self, source: &Source) -> Vec<Ident> {
-        let mut mentions = Mentions(Vec::new());
-        match source {
-            Source::StandIn(ty) => mentions.visit_type(ty),
-            Source::Through(ty) => mentions.visit_type(ty),
-            Source::Own(data) => {
-                let fields: Vec<_> = match data {
-                    Data::Struct(_, fields) => self.present(fields).collect(),
-                    Data::Enum(variants) => variants
-                        .iter()
-                        .filter(|variant| !self.direction.skips_variant(&variant.attrs))
-                        .flat_map(|variant| self.present(&variant.fields))
-                        .collect(),
-                };
-                for field in fields {
-                    let stand_in = self.stand_in(&field.original.attrs);
-                    mentions.visit_type(stand_in.as_ref().unwrap_or(field.ty));
-                }
-            }
-        }
-        mentions.0
-    }
-
-    /// Refuses a type the derive can't describe yet.
-    fn refuse_unsupported(&self) {
-        let container = self.container;
-        let original = container.original;
-        if container.attrs.remote().is_some() {
-            self.ctxt.error_spanned_by(original, "`remote` isn't supported yet");
-        }
-        if !matches!(container.attrs.identifier(), Identifier::No) {
-            self.ctxt.error_spanned_by(original, "identifier enums aren't supported yet");
-        }
-        let tagged = !matches!(container.attrs.tag(), TagType::None);
-        if tagged && let Data::Enum(variants) = &container.data {
-            for variant in variants.iter().filter(|variant| variant.attrs.untagged()) {
-                let message = "`untagged` on a variant of a tagged enum isn't supported yet";
-                self.ctxt.error_spanned_by(variant.original, message);
-            }
-        }
-    }
-
-    fn source(&self) -> Source<'_> {
-        let container = self.container;
-        if let Some(ty) = self.stand_in(&container.original.attrs) {
-            return Source::StandIn(Box::new(ty));
-        }
-        if let Some(ty) = self.direction.converted(&container.attrs) {
-            return Source::Through(ty);
-        }
-        let field = container.data.all_fields().find(|field| field.attrs.transparent());
-        let Some(field) = field else {
-            return Source::Own(&container.data);
-        };
-        match self.field_stand_in(field) {
-            Some(ty) => Source::StandIn(Box::new(ty)),
-            None => Source::Through(field.ty),
-        }
-    }
-
-    fn shape(&self, source: &Source) -> Tokens {
-        match source {
-            Source::StandIn(ty) => self.direction.shape(ty),
-            Source::Through(ty) => self.direction.shape(ty),
+    fn shape(&self) -> Tokens {
+        match self.source {
+            Source::StandIn(ty) | Source::Through(ty) => self.direction.shape(ty),
             Source::Own(Data::Enum(variants)) => self.variants(variants),
             Source::Own(Data::Struct(Style::Struct, fields)) => {
                 self.struct_object(self.struct_tag(), fields)
@@ -495,8 +613,8 @@ impl Expander<'_> {
     }
 
     /// The type's `__OPTIONAL` item, if it has one.
-    fn optional(&self, source: &Source) -> Option<Tokens> {
-        let Source::Through(ty) = source else { return None };
+    fn optional(&self) -> Option<Tokens> {
+        let Source::Through(ty) = self.source else { return None };
         let optional = self.direction.optional(ty)?;
         Some(quote!(const __OPTIONAL: bool = #optional;))
     }
@@ -505,13 +623,10 @@ impl Expander<'_> {
     ///
     /// A newtype struct passes on only `__TAGGED`. serde reports its missing field even when it
     /// holds an `Option`.
-    fn inner(&self, source: &Source) -> Option<syn::Type> {
-        match source {
-            Source::Through(ty) => Some((*ty).clone()),
-            Source::Own(Data::Struct(Style::Newtype, fields)) => {
-                let field = &fields[0];
-                Some(self.stand_in(&field.original.attrs).unwrap_or_else(|| field.ty.clone()))
-            }
+    fn inner(&self) -> Option<&syn::Type> {
+        match self.source {
+            Source::Through(ty) => Some(ty),
+            Source::Own(Data::Struct(Style::Newtype, fields)) => Some(self.field_type(&fields[0])),
             Source::StandIn(_) | Source::Own(_) => None,
         }
     }
@@ -550,10 +665,6 @@ impl Expander<'_> {
 
     /// The keys a flattened field adds, none when `skip_serializing_if` skips it.
     fn flattened(&self, field: &Field) -> Tokens {
-        if self.direction.rejects(&self.container.attrs) {
-            let message = "`flatten` with `deny_unknown_fields` isn't supported";
-            self.ctxt.error_spanned_by(field.original, message);
-        }
         let shape = self.field_shape(field);
         if self.direction.skips_if(&field.attrs) {
             return union([shape, quote!(_taba::Shape::Null)]);
@@ -570,43 +681,22 @@ impl Expander<'_> {
         match style {
             Style::Struct => self.struct_object(None, fields),
             Style::Tuple => self.tuple(fields),
-            Style::Newtype => self.direction.shape(self.newtype(&fields[0])),
+            Style::Newtype => self.field_shape(&fields[0]),
             Style::Unit => quote!(_taba::Shape::Null),
         }
     }
 
     fn tuple(&self, fields: &[Field]) -> Tokens {
-        let elements = self.present(fields).map(|field| self.element(field));
+        let elements = self.present(fields).map(|field| self.field_shape(field));
         quote!(_taba::Shape::Tuple(&[#(#elements),*]))
-    }
-
-    fn element(&self, field: &Field) -> Tokens {
-        if self.direction.skips_if(&field.attrs) {
-            // skipping a tuple element shifts later positions
-            let message = "`skip_serializing_if` on a tuple field isn't supported";
-            self.ctxt.error_spanned_by(field.original, message);
-        }
-        self.field_shape(field)
-    }
-
-    /// The type a newtype's JSON comes from.
-    fn newtype(&self, field: &Field) -> syn::Type {
-        if self.direction.skips(&field.attrs) {
-            // a newtype has only one field
-            let message = "`skip` on a newtype's field isn't supported";
-            self.ctxt.error_spanned_by(field.original, message);
-        }
-        self.field_type(field)
     }
 
     fn property(&self, field: &Field) -> Tokens {
         let key = self.direction.name(field.attrs.name());
-        let stand_in = self.field_stand_in(field);
-        let optional = self.optional_key(field, stand_in.as_ref());
+        let optional = self.optional_key(field);
         let docs = docs(&field.original.attrs);
         let location = location(field.member.span());
-        let ty = stand_in.as_ref().unwrap_or(field.ty);
-        let shape = self.direction.shape(ty);
+        let shape = self.field_shape(field);
         quote! {
             _taba::Property {
                 key: #key,
@@ -619,13 +709,13 @@ impl Expander<'_> {
     }
 
     /// Whether serde lets the field's key be missing.
-    fn optional_key(&self, field: &Field, stand_in: Option<&syn::Type>) -> Tokens {
+    fn optional_key(&self, field: &Field) -> Tokens {
         let skipped = self.direction.skips_if(&field.attrs);
         let defaulted = self.direction.defaults(&self.container.attrs, &field.attrs);
         if skipped || defaulted {
             return quote!(true);
         }
-        if stand_in.is_some() {
+        if self.taba.field(field).is_some() {
             return quote!(false);
         }
         self.direction.optional(field.ty).unwrap_or_else(|| quote!(false))
@@ -636,92 +726,21 @@ impl Expander<'_> {
     }
 
     /// The field's type, or the type `#[taba(...)]` names for it.
-    fn field_type(&self, field: &Field) -> syn::Type {
-        self.field_stand_in(field).unwrap_or_else(|| field.ty.clone())
-    }
-
-    fn field_stand_in(&self, field: &Field) -> Option<syn::Type> {
-        let stand_in = self.stand_in(&field.original.attrs);
-        if stand_in.is_none() && self.direction.hides(&field.attrs) {
-            let key = self.direction.with_key();
-            let message = format!(
-                "serde's `with` or `{key}` hides this field's JSON: name a type with the same JSON \
-                 under the matching key, like `#[taba(with = \"String\")]`"
-            );
-            self.ctxt.error_spanned_by(field.original, message);
-        }
-        stand_in
-    }
-
-    /// Reports each `#[taba(...)]` that's malformed or on a variant, once.
-    fn check_taba(&self) {
-        let container = self.container;
-        let field_attrs = container.data.all_fields().map(|field| &field.original.attrs);
-        for attrs in iter::once(&container.original.attrs).chain(field_attrs) {
-            if let Err(error) = self.parse_stand_in(attrs) {
-                self.ctxt.syn_error(error);
-            }
-        }
-        if let Data::Enum(variants) = &container.data {
-            for variant in variants {
-                if variant.original.attrs.iter().any(|attr| attr.path().is_ident("taba")) {
-                    let message = "`#[taba(...)]` on a variant isn't supported";
-                    self.ctxt.error_spanned_by(variant.original, message);
-                }
-            }
-        }
-    }
-
-    /// The type `#[taba(...)]` names.
-    ///
-    /// Only its JSON is the same.
-    fn stand_in(&self, attrs: &[Attribute]) -> Option<syn::Type> {
-        self.parse_stand_in(attrs).ok().flatten()
-    }
-
-    fn parse_stand_in(&self, attrs: &[Attribute]) -> syn::Result<Option<syn::Type>> {
-        let mut stand_in = None;
-        for attr in attrs.iter().filter(|attr| attr.path().is_ident("taba")) {
-            attr.parse_nested_meta(|meta| {
-                let keys = ["with", "serialize_with", "deserialize_with"];
-                if !keys.iter().any(|key| meta.path.is_ident(key)) {
-                    return Err(meta.error("unknown `taba` attribute"));
-                }
-                let ty: syn::Type = meta.value()?.parse::<LitStr>()?.parse()?;
-                let applies =
-                    meta.path.is_ident("with") || meta.path.is_ident(self.direction.with_key());
-                if !applies {
-                    return Ok(());
-                }
-                if stand_in.is_some() {
-                    let key = meta.path.require_ident()?;
-                    return Err(meta.error(format!("duplicate `taba` attribute `{key}`")));
-                }
-                stand_in = Some(ty);
-                Ok(())
-            })?;
-        }
-        Ok(stand_in)
+    fn field_type<'f>(&'f self, field: &'f Field) -> &'f syn::Type {
+        self.taba.field(field).unwrap_or(field.ty)
     }
 
     fn variants(&self, variants: &[Variant]) -> Tokens {
-        for variant in variants {
-            if self.direction.hides_variant(&variant.attrs) {
-                self.ctxt.error_spanned_by(variant.original, "`with` on a variant isn't supported");
-            }
-        }
         let present =
             variants.iter().filter(|variant| !self.direction.skips_variant(&variant.attrs));
-        // refused in `refuse_unsupported`, this keeps them from a second error
-        let tagged = present.clone().filter(|variant| !variant.attrs.untagged());
         match self.container.attrs.tag() {
             TagType::None => union(present.map(|variant| self.untagged(variant))),
-            TagType::External => union(tagged.map(|variant| self.externally_tagged(variant))),
+            TagType::External => union(present.map(|variant| self.externally_tagged(variant))),
             TagType::Internal { tag } => {
-                union(tagged.map(|variant| self.internally_tagged(tag, variant)))
+                union(present.map(|variant| self.internally_tagged(tag, variant)))
             }
             TagType::Adjacent { tag, content } => {
-                union(tagged.map(|variant| self.adjacently_tagged(tag, content, variant)))
+                union(present.map(|variant| self.adjacently_tagged(tag, content, variant)))
             }
         }
     }
@@ -747,7 +766,7 @@ impl Expander<'_> {
             Style::Unit => object([tag], quote!(_taba::Rest::Ignored)),
             Style::Struct => self.struct_object(Some(tag), &variant.fields),
             Style::Newtype => {
-                let inner = self.direction.tagged(self.newtype(&variant.fields[0]));
+                let inner = self.direction.tagged(self.field_type(&variant.fields[0]));
                 object([tag], quote!(_taba::Rest::Parts(&[#inner])))
             }
             Style::Tuple => {
