@@ -169,7 +169,7 @@ impl Package<'_> {
         let mut types = Declarations::new();
         for procedure in self.procedures.values().flat_map(BTreeMap::values) {
             types.add(&Shape::Reference(procedure.named, &[]));
-            let (ReplyShape::Once(value) | ReplyShape::Strand(value)) = procedure.reply;
+            let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
             types.add(value);
             types.add(procedure.error);
         }
@@ -301,13 +301,13 @@ fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) 
     let mut types = Declaring::new(printer, named);
 
     let request = types.ts(&Shape::Reference(procedure.named, &[]));
-    let (ReplyShape::Once(value) | ReplyShape::Strand(value)) = procedure.reply;
+    let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
     let mut value = types.ts(value);
     if fallible(procedure) {
         let error = types.ts(procedure.error);
         value = reference(ast, RESULT, [value, error]);
     }
-    let (last, returned) = if let ReplyShape::Strand(_) = procedure.reply {
+    let (last, returned) = if let ReplyShape::AsyncIter(_) = procedure.reply {
         let signal = parameter(ast, "signal", Some(reference(ast, "AbortSignal", [])), false);
         let void = TSType::new_ts_void_keyword(SPAN, ast);
         let undefined = TSType::new_ts_undefined_keyword(SPAN, ast);
@@ -359,7 +359,7 @@ fn caller<'a>(ast: &AstBuilder<'a>, procedure: &procedure::Declaration) -> State
     let function = ast.allocator().alloc_str(&function_name(named));
     let last = match procedure.reply {
         ReplyShape::Once(_) => "options",
-        ReplyShape::Strand(_) => "signal",
+        ReplyShape::AsyncIter(_) => "signal",
     };
     let wire = ast.allocator().alloc_str(&named.path());
     let wire = Expression::new_string_literal(SPAN, wire, None, ast);
@@ -387,8 +387,8 @@ fn session(procedure: &procedure::Declaration) -> (&'static str, &'static str) {
     match (procedure.reply, fallible(procedure)) {
         (ReplyShape::Once(_), false) => ("call", "$call"),
         (ReplyShape::Once(_), true) => ("tryCall", "$tryCall"),
-        (ReplyShape::Strand(_), false) => ("subscribe", "$subscribe"),
-        (ReplyShape::Strand(_), true) => ("trySubscribe", "$trySubscribe"),
+        (ReplyShape::AsyncIter(_), false) => ("subscribe", "$subscribe"),
+        (ReplyShape::AsyncIter(_), true) => ("trySubscribe", "$trySubscribe"),
     }
 }
 

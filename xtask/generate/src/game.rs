@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, marker::PhantomData};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use taba::{Input, Never, Output, Procedure, Procedures, Strand};
+use taba::{AsyncIter, Input, Never, Output, Procedure, Procedures};
 use taba_build::{__private::Cases, Build, Declarations};
 
 /// A machine that makes ore.
@@ -98,7 +98,7 @@ enum Unreachable {}
 
 mod shop {
     use serde::{Deserialize, Serialize};
-    use taba::{Input, Output, Procedure, Strand};
+    use taba::{AsyncIter, Input, Output, Procedure};
 
     /// A generator for sale.
     #[derive(Serialize, Deserialize, Output, Input)]
@@ -121,7 +121,7 @@ mod shop {
     pub(super) struct Prices;
 
     impl Procedure for Prices {
-        type Output = Strand<u32>;
+        type Output = AsyncIter<u32>;
         type Error = String;
     }
 }
@@ -156,7 +156,7 @@ impl Procedure for Buy {
 struct Ticks;
 
 impl Procedure for Ticks {
-    type Output = Strand<Mine<'static>>;
+    type Output = AsyncIter<Mine<'static>>;
     type Error = Never;
 }
 

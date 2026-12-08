@@ -15,7 +15,7 @@ pub mod __private {
     pub use super::{Declaration, ReplyShape};
 }
 
-/// What TypeScript can call or subscribe to.
+/// What TypeScript can call or iterate.
 ///
 /// TypeScript calls a procedure by its type's path, which a generic type's instantiations share:
 ///
@@ -55,7 +55,7 @@ pub trait Procedure: Request {
 
 /// How a procedure replies with its [`Output`](Procedure::Output).
 pub trait IntoReply {
-    /// [`Once`] for a call, [`Strand`] for a subscription.
+    /// [`Once`] for a call, [`AsyncIter`] for an async iterator.
     type Reply;
 }
 
@@ -63,8 +63,8 @@ impl<T: Serialize> IntoReply for T {
     type Reply = Once<T>;
 }
 
-impl<T> IntoReply for Strand<T> {
-    type Reply = Strand<T>;
+impl<T> IntoReply for AsyncIter<T> {
+    type Reply = AsyncIter<T>;
 }
 
 /// A [`Reply`](IntoReply::Reply) TypeScript can see.
@@ -76,8 +76,8 @@ impl<T: Output> Reply for Once<T> {
     const SHAPE: ReplyShape = ReplyShape::Once(T::__SHAPE);
 }
 
-impl<T: Output> Reply for Strand<T> {
-    const SHAPE: ReplyShape = ReplyShape::Strand(T::__SHAPE);
+impl<T: Output> Reply for AsyncIter<T> {
+    const SHAPE: ReplyShape = ReplyShape::AsyncIter(T::__SHAPE);
 }
 
 /// A reply, as TypeScript sees it.
@@ -86,8 +86,8 @@ pub enum ReplyShape {
     /// A call's value.
     Once(Shape),
 
-    /// Each of a subscription's values.
-    Strand(Shape),
+    /// Each of an async iterator's values.
+    AsyncIter(Shape),
 }
 
 /// A list of procedures.
@@ -137,9 +137,9 @@ impl Procedures {
 #[derive(Debug)]
 pub struct Once<T>(PhantomData<T>);
 
-/// A subscription's `T`s, as a procedure's [`Output`](Procedure::Output).
+/// An async iterator's `T`s, as a procedure's [`Output`](Procedure::Output).
 #[derive(Debug)]
-pub struct Strand<T>(PhantomData<T>);
+pub struct AsyncIter<T>(PhantomData<T>);
 
 /// An error that can never happen.
 #[derive(Debug)]

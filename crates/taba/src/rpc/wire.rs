@@ -83,7 +83,7 @@ pub enum Frame {
 
     /// Answers a [`Message::Next`].
     ///
-    /// `None` after a strand's last value.
+    /// `None` after an async iterator's last value.
     Next(SafeInteger, Option<Answer>),
 }
 

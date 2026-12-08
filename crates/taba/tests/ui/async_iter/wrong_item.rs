@@ -1,14 +1,14 @@
-//! A strand's handler that streams the wrong item.
+//! An async iterator's handler that streams the wrong item.
 
 use futures_util::{Stream, stream};
 use serde::Deserialize;
-use taba::{Input, Never, Procedure, Procedures, Strand, rpc::Router};
+use taba::{AsyncIter, Input, Never, Procedure, Procedures, rpc::Router};
 
 #[derive(Deserialize, Input)]
 struct Ore;
 
 impl Procedure for Ore {
-    type Output = Strand<u32>;
+    type Output = AsyncIter<u32>;
     type Error = Never;
 }
 

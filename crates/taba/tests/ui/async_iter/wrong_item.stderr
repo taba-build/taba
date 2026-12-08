@@ -1,14 +1,14 @@
-error[E0271]: type mismatch resolving `<impl Stream<Item = u32> as Stream>::Item == Result<u32, Never>`
-  --> tests/ui/strand/without_result.rs:20:66
+error[E0271]: type mismatch resolving `<impl Stream<Item = Result<String, Never>> as Stream>::Item == Result<u32, Never>`
+  --> tests/ui/async_iter/wrong_item.rs:20:66
    |
 20 |     Router::builder([Procedures::new().declare::<Ore>()]).handle(ore);
-   |                                                           ------ ^^^ expected `Result<u32, Never>`, found `u32`
+   |                                                           ------ ^^^ expected `Result<u32, Never>`, found `Result<String, Never>`
    |                                                           |
    |                                                           required by a bound introduced by this call
    |
    = note: expected enum `Result<u32, Never>`
-              found type `u32`
-   = note: required for `impl Stream<Item = u32>` to implement `Replies<Strand<u32>, Never>`
+              found enum `Result<String, Never>`
+   = note: required for `impl Stream<Item = Result<String, Never>>` to implement `Replies<AsyncIter<u32>, Never>`
 note: required by a bound in `taba::rpc::Builder::<S>::handle`
   --> src/rpc/router.rs
    |

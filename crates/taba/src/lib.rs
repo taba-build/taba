@@ -22,7 +22,7 @@ pub use taba_derive::{Input, Output};
 
 pub use crate::{
     error::Error,
-    procedure::{IntoReply, Never, Once, Procedure, Procedures, Strand},
+    procedure::{AsyncIter, IntoReply, Never, Once, Procedure, Procedures},
     typescript::{Input, Key, Output},
 };
 

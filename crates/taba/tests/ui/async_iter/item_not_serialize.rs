@@ -1,8 +1,8 @@
-//! A strand of an item that isn't `Serialize`.
+//! An async iterator of an item that isn't `Serialize`.
 
 use futures_util::{Stream, stream};
 use serde::Deserialize;
-use taba::{Input, Never, Procedure, Procedures, Strand, rpc::Router};
+use taba::{AsyncIter, Input, Never, Procedure, Procedures, rpc::Router};
 
 #[derive(Deserialize, Input)]
 struct Ore;
@@ -10,7 +10,7 @@ struct Ore;
 struct Nugget;
 
 impl Procedure for Ore {
-    type Output = Strand<Nugget>;
+    type Output = AsyncIter<Nugget>;
     type Error = Never;
 }
 

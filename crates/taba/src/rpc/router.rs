@@ -14,7 +14,7 @@ use serde_json::value::{RawValue, to_raw_value};
 
 use self::sealed::Erased;
 use super::wire::Answer;
-use crate::{IntoReply, Once, Procedure, Procedures, Strand};
+use crate::{AsyncIter, IntoReply, Once, Procedure, Procedures};
 
 /// A [`Router`] being assembled.
 ///
@@ -98,7 +98,7 @@ pub trait Handler<Args, S> {
     /// The procedure it replies to.
     type Request;
 
-    /// A future for a call, or a stream for a subscription.
+    /// A future for a call, or a stream for an async iterator.
     type Return;
 
     /// Replies to `request`, given the app's state.
@@ -157,14 +157,14 @@ impl Router {
         }
     }
 
-    /// Replies to a subscription, an answer per item, until its handler's stream ends.
-    pub(crate) fn subscribe(
+    /// Replies to an async iterator, an answer per item, until its handler's stream ends.
+    pub(crate) fn async_iter(
         &self,
         name: &str,
         request: &RawValue,
     ) -> impl Stream<Item = Answer> + Send + use<> {
         match self.handlers.get(name) {
-            Some(Erased::Strand(strand)) => strand(request),
+            Some(Erased::AsyncIter(async_iter)) => async_iter(request),
             _ => stream::once(ready(Answer::unknown(name.to_string()))).boxed(),
         }
     }
@@ -172,7 +172,7 @@ impl Router {
 
 /// What a handler returns, for a procedure whose reply is `R`.
 ///
-/// A future fits a [`Once`] reply, and a stream fits a [`Strand`]. Sitting on what the handler
+/// A future fits a [`Once`] reply, and a stream fits an [`AsyncIter`]. Sitting on what the handler
 /// returns puts that type first in rustc's errors.
 ///
 /// [Sealed](https://rust-lang.github.io/api-guidelines/future-proofing.html#sealed-traits-protect-against-downstream-implementations-c-sealed).
@@ -195,14 +195,14 @@ where
     }
 }
 
-impl<St, T, E> Replies<Strand<T>, E> for St
+impl<St, T, E> Replies<AsyncIter<T>, E> for St
 where
     St: Stream<Item = Result<T, E>> + Send + 'static,
     T: Serialize + 'static,
     E: Serialize + 'static,
 {
     fn erase(parsed: impl Fn(&RawValue) -> Result<St, Answer> + Send + Sync + 'static) -> Erased {
-        Erased::Strand(Box::new(move |request| match parsed(request) {
+        Erased::AsyncIter(Box::new(move |request| match parsed(request) {
             Ok(stream) => stream.map(reply).boxed(),
             Err(reject) => stream::once(ready(reject)).boxed(),
         }))
@@ -225,7 +225,7 @@ mod sealed {
     /// A handler and its state, ready for the router.
     pub enum Erased {
         Call(OnRequest<BoxFuture<'static, Answer>>),
-        Strand(OnRequest<BoxStream<'static, Answer>>),
+        AsyncIter(OnRequest<BoxStream<'static, Answer>>),
     }
 
     /// Parses a request and starts its handler, so the reply borrows nothing.
@@ -326,17 +326,18 @@ mod tests {
         {"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Ore"}}
         "#);
 
-        let subscriptions = [
+        let async_iters = [
             ("taba::rpc::tests::Ore", "null"),
             ("taba::rpc::tests::Ore", "7"),
             ("taba::rpc::tests::Buy", r#"{"generator":"Drill"}"#),
         ];
-        let strands = subscriptions.map(|(name, request)| {
+        let answers = async_iters.map(|(name, request)| {
             let request = RawValue::from_string(request.into()).unwrap();
-            let frames: Vec<_> = router.subscribe(name, &request).collect().now_or_never().unwrap();
-            serde_json::to_string(&frames).unwrap()
+            let stream = router.async_iter(name, &request);
+            let answers: Vec<_> = stream.collect().now_or_never().unwrap();
+            serde_json::to_string(&answers).unwrap()
         });
-        insta::assert_snapshot!(strands.join("\n"), @r#"
+        insta::assert_snapshot!(answers.join("\n"), @r#"
         [{"kind":"Value","value":3},{"kind":"Value","value":6}]
         [{"kind":"Reject","value":{"kind":"Invalid","value":"invalid type: integer `7`, expected unit struct Ore at line 1 column 1"}}]
         [{"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Buy"}}]

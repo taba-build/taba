@@ -4,7 +4,7 @@ use std::prelude::rust_2024::*;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Input, Never, Output, Procedure, Strand};
+use crate::{AsyncIter, Input, Never, Output, Procedure};
 
 #[derive(Clone)]
 pub(super) struct Game {
@@ -52,6 +52,6 @@ impl Procedure for Hire {
 pub(super) struct Ore;
 
 impl Procedure for Ore {
-    type Output = Strand<u32>;
+    type Output = AsyncIter<u32>;
     type Error = Never;
 }

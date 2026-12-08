@@ -24,7 +24,7 @@ export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   console.log(sold.value);
   // @ts-expect-error serde_json can't read a shovel as a generator
   await buy("shovel");
-  // @ts-expect-error a subscription needs the signal that ends it
+  // @ts-expect-error an async iterator needs the signal that ends it
   ticks(null);
   const order: generate.game.Buy.Input = "drill";
   //                         ^ ../src/game.rs enum [Buy]

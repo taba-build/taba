@@ -1,13 +1,13 @@
-//! A strand's handler that returns a future.
+//! An async iterator's handler that returns a future.
 
 use serde::Deserialize;
-use taba::{Input, Never, Procedure, Procedures, Strand, rpc::Router};
+use taba::{AsyncIter, Input, Never, Procedure, Procedures, rpc::Router};
 
 #[derive(Deserialize, Input)]
 struct Ore;
 
 impl Procedure for Ore {
-    type Output = Strand<u32>;
+    type Output = AsyncIter<u32>;
     type Error = Never;
 }
 

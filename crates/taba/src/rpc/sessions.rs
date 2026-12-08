@@ -88,7 +88,7 @@ impl Sessions {
         async move { poll?.lock().await.recv().await.ok_or_else(Error::ended) }
     }
 
-    /// Ends every session at `address`, aborting their calls and subscriptions.
+    /// Ends every session at `address`, aborting their calls and async iterators.
     pub fn end(&self, address: &str) {
         self.lock().end(address);
     }
@@ -141,13 +141,13 @@ struct Session {
     /// Tasks post frames to it, and a poll takes them from `poll`.
     mailbox: Mailbox,
 
-    /// How many `next`s each running strand hasn't answered yet.
+    /// How many `next`s each running async iterator hasn't answered yet.
     nexts: BTreeMap<SafeInteger, Arc<Semaphore>>,
 
     /// Held across a poll's wait, so a second poll waits its turn.
     poll: Arc<tokio::sync::Mutex<Receiver<Frame>>>,
 
-    /// Dropping it aborts every call and subscription still running.
+    /// Dropping it aborts every call and async iterator still running.
     tasks: JoinMap<SafeInteger, ()>,
 }
 
@@ -185,7 +185,7 @@ impl Session {
                 let router = Arc::clone(router);
 
                 // handler lazily starts at first `next`
-                let answers = async move { router.subscribe(&name, &request) }.flatten_stream();
+                let answers = async move { router.async_iter(&name, &request) }.flatten_stream();
 
                 let nexts = Arc::new(Semaphore::new(0));
                 let task = self.mailbox.clone().deliver(id, answers, Arc::clone(&nexts));
@@ -216,7 +216,7 @@ impl Mailbox {
         let _ = self.0.send(frame).await;
     }
 
-    /// Answers each `next` with the strand's next answer, until one isn't a value.
+    /// Answers each `next` with the async iterator's next answer, until one isn't a value.
     async fn deliver(
         self,
         id: SafeInteger,
@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn a_strand_waits_for_each_next_until_it_ends() {
+    fn an_async_iter_waits_for_each_next_until_it_ends() {
         let ore = |_: Ore| stream::iter([Ok(3), Ok(6)]);
         let buy = |_: Buy| ready(Ok(10));
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_strand_answers_every_next() {
+    fn an_async_iter_answers_every_next() {
         let ore = |_: Ore| stream::iter([Ok(3), Ok(6)]);
         let buy = |_: Buy| ready(Ok(10));
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn a_strand_starts_at_its_first_next() {
+    fn an_async_iter_starts_at_its_first_next() {
         let ore = |_: Ore| -> Empty<Result<u32, Never>> { panic!("the mine flooded") };
         let buy = |_: Buy| ready(Ok(10));
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_stops_its_strand() {
+    fn a_cancel_stops_its_async_iter() {
         let ore = |_: Ore| stream::iter([Ok(3), Ok(6)]);
         let buy = |_: Buy| ready(Ok(10));
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
