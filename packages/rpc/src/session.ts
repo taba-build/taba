@@ -1,4 +1,4 @@
-import type { Result } from "./index.js";
+import type { AsyncIteratorOptions, CallOptions, Result } from "./index.js";
 import type { serde_json } from "./taba.js";
 
 /** The `globalThis` key a backend sets the {@link Session} on. */
@@ -9,13 +9,13 @@ export type Session = {
   call: <T, E>(
     name: string,
     request: serde_json.value.Value.Input,
-    options?: { signal?: AbortSignal },
+    options?: CallOptions,
   ) => Promise<Result<T, E>>;
 
   subscribe: <T, E>(
     name: string,
     request: serde_json.value.Value.Input,
-    signal: AbortSignal,
+    options: AsyncIteratorOptions,
   ) => AsyncGenerator<Result<T, E>, void, undefined>;
 };
 

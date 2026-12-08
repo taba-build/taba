@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { Result } from "#rpc/index.js";
+import type { AsyncIteratorOptions, CallOptions, Result } from "#rpc/index.js";
 import { SESSION, type Session } from "#rpc/session.js";
 import type { serde_json, taba } from "#rpc/taba.js";
 
@@ -105,7 +105,7 @@ function take<T>(waiters: Waiters<T>, id: number): Waiter<T> | undefined {
 async function call<T, E>(
   name: string,
   request: serde_json.value.Value.Input,
-  { signal }: { signal?: AbortSignal } = {},
+  { signal }: CallOptions = {},
 ): Promise<Result<T, E>> {
   signal?.throwIfAborted();
 
@@ -133,7 +133,7 @@ async function call<T, E>(
 async function* subscribe<T, E>(
   name: string,
   request: serde_json.value.Value.Input,
-  signal: AbortSignal,
+  { signal }: AsyncIteratorOptions,
 ): AsyncGenerator<Result<T, E>, void, undefined> {
   signal.throwIfAborted();
 

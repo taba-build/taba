@@ -139,10 +139,6 @@ declare namespace generate.game {
       [T]
     >;
   }
-  export namespace Ticks {
-    /** The mine after each tick. */
-    export type Input = null;
-  }
   /** The weather over the mine. */
   export type Weather =
     | "Clear"
@@ -164,10 +160,6 @@ declare namespace generate.game.shop {
       /** What it costs, in ore. */
       price: number;
     };
-  }
-  export namespace Prices {
-    /** Each new price, until the shop closes. */
-    export type Input = null;
   }
   export namespace Sell {
     /** Sells a generator back, for some of its price. */

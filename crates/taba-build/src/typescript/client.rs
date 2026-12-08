@@ -24,9 +24,9 @@ use taba_rolldown::oxc::{
         ast::{
             Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, Declaration,
             Expression, FormalParameter, FormalParameterKind, FormalParameters, FunctionType,
-            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, PropertyKey,
-            Statement, StringLiteral, TSSignature, TSType, TSTypeAnnotation, TSTypeName,
-            TSTypeParameterInstantiation, VariableDeclarationKind, VariableDeclarator,
+            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Statement,
+            StringLiteral, TSType, TSTypeAnnotation, TSTypeName, TSTypeParameterInstantiation,
+            VariableDeclarationKind, VariableDeclarator,
         },
         builder::AstBuilder,
     },
@@ -168,7 +168,9 @@ impl Package<'_> {
     fn files(&self) -> Vec<(PathBuf, File)> {
         let mut types = Declarations::new();
         for procedure in self.procedures.values().flat_map(BTreeMap::values) {
-            types.add(&Shape::Reference(procedure.named, &[]));
+            if takes_request(procedure) {
+                types.add(&Shape::Reference(procedure.named, &[]));
+            }
             let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
             types.add(value);
             types.add(procedure.error);
@@ -262,6 +264,11 @@ fn function_name(named: &Named) -> String {
     first.into_iter().chain(chars).collect()
 }
 
+/// Whether a procedure's function takes its request, left out when it's always `null`.
+fn takes_request(procedure: &procedure::Declaration) -> bool {
+    !matches!((procedure.named)().shape, Shape::Null)
+}
+
 /// A module's `index.d.ts`, declaring `types` when it's the root and each of `procedures`.
 fn declarations_file(
     types: Option<&Declarations>,
@@ -276,7 +283,9 @@ fn declarations_file(
     body.extend(procedures.iter().map(|procedure| signature(&mut printer, procedure)));
     let mut imports = vec![printer.import_types(marker, specifier)];
     if !procedures.is_empty() {
-        imports.push(import(&ast, SPAN, ImportOrExportKind::Type, [("Result", RESULT)]));
+        let interfaces = procedures.iter().map(|procedure| options(procedure));
+        let names: BTreeSet<_> = iter::once(("Result", RESULT)).chain(interfaces).collect();
+        imports.push(import(&ast, SPAN, ImportOrExportKind::Type, names));
     }
     printer.comments.end(&format!("//# sourceMappingURL={DECLARATIONS_FILE}.map"));
     let origins = mem::take(&mut printer.origins);
@@ -284,7 +293,7 @@ fn declarations_file(
     File::Declarations { text, origins }
 }
 
-/// `export declare function buy(request: ..., options?: { signal?: AbortSignal }): Promise<...>;`
+/// `export declare function buy(request: ..., options?: $CallOptions): Promise<...>;`
 fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) -> Statement<'a> {
     let ast = printer.ast;
     let named = (procedure.named)();
@@ -295,22 +304,27 @@ fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) 
     // only a type's own declaration holds parameters or parts, so any `named` prints these
     let mut types = Declaring::new(printer, named);
 
-    let request = types.ts(&Shape::Reference(procedure.named, &[]));
+    let request = takes_request(procedure).then(|| {
+        let request = types.ts(&Shape::Reference(procedure.named, &[]));
+        parameter(ast, "request", Some(request), false)
+    });
     let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
     let value = reference(ast, RESULT, [types.ts(value), types.ts(procedure.error)]);
-    let (last, returned) = if let ReplyShape::AsyncIter(_) = procedure.reply {
-        let signal = parameter(ast, "signal", Some(reference(ast, "AbortSignal", [])), false);
-        let void = TSType::new_ts_void_keyword(SPAN, ast);
-        let undefined = TSType::new_ts_undefined_keyword(SPAN, ast);
-        (signal, reference(ast, "AsyncGenerator", [value, void, undefined]))
-    } else {
-        let signal = property(ast, "signal", reference(ast, "AbortSignal", []));
-        let options = TSType::new_ts_type_literal(SPAN, [signal], ast);
-        (parameter(ast, "options", Some(options), true), reference(ast, "Promise", [value]))
+    let returned = match procedure.reply {
+        ReplyShape::Once(_) => reference(ast, "Promise", [value]),
+        ReplyShape::AsyncIter(_) => {
+            let void = TSType::new_ts_void_keyword(SPAN, ast);
+            let undefined = TSType::new_ts_undefined_keyword(SPAN, ast);
+            reference(ast, "AsyncGenerator", [value, void, undefined])
+        }
     };
-    let request = parameter(ast, "request", Some(request), false);
+    let (_, interface) = options(procedure);
+    // `AsyncIteratorOptions` requires its signal
+    let optional = matches!(procedure.reply, ReplyShape::Once(_));
+    let options = parameter(ast, "options", Some(reference(ast, interface, [])), optional);
+    let parameters = ArenaVec::from_iter_in(request.into_iter().chain([options]), ast);
     let kind = FormalParameterKind::FormalParameter;
-    let parameters = FormalParameters::boxed(SPAN, kind, [request, last], None, ast);
+    let parameters = FormalParameters::boxed(SPAN, kind, parameters, None, ast);
     let returned = TSTypeAnnotation::boxed(SPAN, returned, ast);
     let id = BindingIdentifier::new(SPAN, function, ast);
     let declared = FunctionType::TSDeclareFunction;
@@ -348,20 +362,23 @@ fn script(procedures: &[&procedure::Declaration]) -> File {
 fn caller<'a>(ast: &AstBuilder<'a>, procedure: &procedure::Declaration) -> Statement<'a> {
     let named = (procedure.named)();
     let function = ast.allocator().alloc_str(&function_name(named));
-    let last = match procedure.reply {
-        ReplyShape::Once(_) => "options",
-        ReplyShape::AsyncIter(_) => "signal",
-    };
     let wire = ast.allocator().alloc_str(&named.path());
     let wire = Expression::new_string_literal(SPAN, wire, None, ast);
-    let forwarded = ["request", last];
-    let [request, last] = forwarded.map(|name| Expression::new_identifier(SPAN, name, ast));
-    let arguments = [wire, request, last].map(Argument::from);
+    let takes_request = takes_request(procedure);
+    let request = if takes_request {
+        Expression::new_identifier(SPAN, "request", ast)
+    } else {
+        Expression::new_null_literal(SPAN, ast)
+    };
+    let options = Expression::new_identifier(SPAN, "options", ast);
+    let arguments = [wire, request, options].map(Argument::from);
     let (_, local) = session(procedure);
     let callee = Expression::new_identifier(SPAN, local, ast);
     let call = Expression::new_call_expression(SPAN, callee, None, arguments, false, ast);
+    let request = takes_request.then(|| parameter(ast, "request", None, false));
+    let options = parameter(ast, "options", None, false);
+    let parameters = ArenaVec::from_iter_in(request.into_iter().chain([options]), ast);
     let kind = FormalParameterKind::ArrowFormalParameters;
-    let parameters = forwarded.map(|name| parameter(ast, name, None, false));
     let parameters = FormalParameters::boxed(SPAN, kind, parameters, None, ast);
     let body = ArrowFunctionBody::from(call);
     let arrow =
@@ -378,6 +395,14 @@ fn session(procedure: &procedure::Declaration) -> (&'static str, &'static str) {
     match procedure.reply {
         ReplyShape::Once(_) => ("call", "$call"),
         ReplyShape::AsyncIter(_) => ("subscribe", "$subscribe"),
+    }
+}
+
+/// The `@taba-build/rpc` interface a procedure's options take, and its name in a declarations file.
+fn options(procedure: &procedure::Declaration) -> (&'static str, &'static str) {
+    match procedure.reply {
+        ReplyShape::Once(_) => ("CallOptions", "$CallOptions"),
+        ReplyShape::AsyncIter(_) => ("AsyncIteratorOptions", "$AsyncIteratorOptions"),
     }
 }
 
@@ -409,13 +434,6 @@ fn parameter<'a>(
     let pattern = BindingPattern::new_binding_identifier(SPAN, name, ast);
     let annotation = ty.map(|ty| TSTypeAnnotation::boxed(SPAN, ty, ast));
     FormalParameter::new(SPAN, [], pattern, annotation, None, optional, None, false, false, ast)
-}
-
-/// `name?: ty`, an optional property.
-fn property<'a>(ast: &AstBuilder<'a>, name: &'a str, ty: TSType<'a>) -> TSSignature<'a> {
-    let key = PropertyKey::new_static_identifier(SPAN, name, ast);
-    let annotation = Some(TSTypeAnnotation::boxed(SPAN, ty, ast));
-    TSSignature::new_ts_property_signature(SPAN, false, true, false, key, annotation, ast)
 }
 
 /// `Name<arguments>`.

@@ -16,11 +16,13 @@ const sold = await call<number, string>("game::Sell", { price: 40 });
 if (sold.ok) console.log(sold.value);
 
 const controller = new AbortController();
-for await (const { value: ore } of subscribe<number, never>("game::Ore", null, controller.signal)) {
+const ores = subscribe<number, never>("game::Ore", null, { signal: controller.signal });
+for await (const { value: ore } of ores) {
   console.log(ore);
 }
 
-for await (const price of subscribe<number, string>("game::Prices", null, controller.signal)) {
+const prices = subscribe<number, string>("game::Prices", null, { signal: controller.signal });
+for await (const price of prices) {
   if (price.ok) console.log(price.value);
 }
 ```

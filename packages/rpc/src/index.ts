@@ -8,6 +8,16 @@ export type Result<T, E> =
 
 export type Rejection = taba.rpc.wire.Rejection;
 
+export interface CallOptions {
+  /** Cancels the call. */
+  signal?: AbortSignal;
+}
+
+export interface AsyncIteratorOptions {
+  /** Ends the iterator, even while a `for await` is stuck waiting on Rust. */
+  signal: AbortSignal;
+}
+
 /** Calls the procedure `name`. */
 export const call: Session["call"] = (...args) => session().call(...args);
 

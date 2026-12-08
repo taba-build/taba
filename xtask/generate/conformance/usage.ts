@@ -6,10 +6,10 @@ import type { generate } from "./client/index.js";
 
 export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   //                                                                   ^ ../src/game.rs struct [Cart]
-  for await (const { value: mine } of ticks(null, signal)) {
+  for await (const { value: mine } of ticks({ signal })) {
     if (mine.running) break;
   }
-  for await (const price of prices(null, signal)) {
+  for await (const price of prices({ signal })) {
     if (price.ok) console.log(price.value);
   }
   const stock: generate.game.shop.Generator.Input = { price: 40 };
@@ -25,7 +25,7 @@ export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   // @ts-expect-error serde_json can't read a shovel as a generator
   await buy("shovel");
   // @ts-expect-error an async iterator needs the signal that ends it
-  ticks(null);
+  ticks();
   const order: generate.game.Buy.Input = "drill";
   //                         ^ ../src/game.rs enum [Buy]
   //                             ^ ../src/game.rs enum [Buy]

@@ -134,7 +134,7 @@
         throw answer.value;
     }
   }
-  async function* subscribe(name, request, signal) {
+  async function* subscribe(name, request, { signal }) {
     signal.throwIfAborted();
     const id = nextId++;
     const cancel = () => {
