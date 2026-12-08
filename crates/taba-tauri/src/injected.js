@@ -24,12 +24,6 @@
   const SESSION = "__taba_session__";
   //#endregion
   //#region crates/taba-tauri/src/injected.ts
-  /** An app's `Err`. */
-  var Failed = class {
-    constructor(error) {
-      this.error = error;
-    }
-  };
   const encoder = new TextEncoder();
   const outbox = [];
   const calls = /* @__PURE__ */ new Map();
@@ -127,9 +121,15 @@
     });
     switch (answer.kind) {
       case "Value":
-        return answer.value;
+        return {
+          ok: true,
+          value: answer.value,
+        };
       case "Error":
-        return new Failed(answer.value);
+        return {
+          ok: false,
+          error: answer.value,
+        };
       case "Reject":
         throw answer.value;
     }
@@ -159,10 +159,16 @@
         if (answer === null) return;
         switch (answer.kind) {
           case "Value":
-            yield answer.value;
+            yield {
+              ok: true,
+              value: answer.value,
+            };
             break;
           case "Error":
-            yield new Failed(answer.value);
+            yield {
+              ok: false,
+              error: answer.value,
+            };
             return;
           case "Reject":
             throw answer.value;
@@ -172,24 +178,6 @@
       signal.removeEventListener("abort", cancel);
       if (!signal.aborted) cancel();
     }
-  }
-  async function tryCall(...args) {
-    return outcome(await call(...args));
-  }
-  async function* trySubscribe(...args) {
-    for await (const value of subscribe(...args)) yield outcome(value);
-  }
-  /** The one place a `{ ok, ... }` is built. */
-  function outcome(value) {
-    return value instanceof Failed
-      ? {
-          ok: false,
-          error: value.error,
-        }
-      : {
-          ok: true,
-          value,
-        };
   }
   /** Hands each frame to its waiter until a poll rejects. */
   async function polls() {
@@ -213,8 +201,6 @@
     const instance = Object.freeze({
       call,
       subscribe,
-      tryCall,
-      trySubscribe,
     });
     Object.defineProperty(globalThis, SESSION, { value: instance });
     invoke("taba::connect")

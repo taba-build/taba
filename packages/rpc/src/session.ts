@@ -6,25 +6,13 @@ export const SESSION = "__taba_session__";
 
 /** The page's half of a taba session. */
 export type Session = {
-  call: <T>(
-    name: string,
-    request: serde_json.value.Value.Input,
-    options?: { signal?: AbortSignal },
-  ) => Promise<T>;
-
-  tryCall: <T, E>(
+  call: <T, E>(
     name: string,
     request: serde_json.value.Value.Input,
     options?: { signal?: AbortSignal },
   ) => Promise<Result<T, E>>;
 
-  subscribe: <T>(
-    name: string,
-    request: serde_json.value.Value.Input,
-    signal: AbortSignal,
-  ) => AsyncGenerator<T, void, undefined>;
-
-  trySubscribe: <T, E>(
+  subscribe: <T, E>(
     name: string,
     request: serde_json.value.Value.Input,
     signal: AbortSignal,

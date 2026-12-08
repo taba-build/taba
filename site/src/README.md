@@ -55,7 +55,7 @@ Taba generates a TypeScript function for it:
 ```ts
 import { addTodo } from "./bindings";
 
-const todo = await addTodo({ title: "ship docs" });
+const { value: todo } = await addTodo({ title: "ship docs" });
 ```
 
 The RPC has no transport of its own. [`taba-tauri`](tauri.md) carries it over Tauri's `invoke` and

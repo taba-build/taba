@@ -6,7 +6,7 @@ import type { generate } from "./client/index.js";
 
 export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   //                                                                   ^ ../src/game.rs struct [Cart]
-  for await (const mine of ticks(null, signal)) {
+  for await (const { value: mine } of ticks(null, signal)) {
     if (mine.running) break;
   }
   for await (const price of prices(null, signal)) {
@@ -29,8 +29,9 @@ export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   const order: generate.game.Buy.Input = "drill";
   //                         ^ ../src/game.rs enum [Buy]
   //                             ^ ../src/game.rs enum [Buy]
-  return buy(order);
-  //     ^ ../src/game.rs enum [Buy]
+  const { value: cart } = await buy(order);
+  //                            ^ ../src/game.rs enum [Buy]
+  return cart;
 }
 
 export function read(cart: generate.game.Cart, mine: generate.game.Mine) {

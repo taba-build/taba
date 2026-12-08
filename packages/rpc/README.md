@@ -10,19 +10,27 @@ pnpm add @taba-build/rpc
 ```ts
 import { call, subscribe } from "@taba-build/rpc";
 
-const drills = await call<number>("game::Buy", { generator: "Drill" });
+const { value: drills } = await call<number, never>("game::Buy", { generator: "Drill" });
+
+const sold = await call<number, string>("game::Sell", { price: 40 });
+if (sold.ok) console.log(sold.value);
 
 const controller = new AbortController();
-for await (const ore of subscribe<number>("game::Ore", null, controller.signal)) {
+for await (const { value: ore } of subscribe<number, never>("game::Ore", null, controller.signal)) {
   console.log(ore);
+}
+
+for await (const price of subscribe<number, string>("game::Prices", null, controller.signal)) {
+  if (price.ok) console.log(price.value);
 }
 ```
 
-`tryCall` and `trySubscribe` do the same for a procedure that can fail, and wrap each answer in a
-`Result`.
+Each answer is a `Result`. A `never` error erases `ok: false`.
 
 ```ts
-export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+export type Result<T, E> =
+  | { ok: true; value: T }
+  | ([E] extends [never] ? never : { ok: false; error: E });
 ```
 
 TypeScript needs a session from a Taba backend, such as the

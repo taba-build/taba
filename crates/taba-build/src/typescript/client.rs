@@ -262,11 +262,6 @@ fn function_name(named: &Named) -> String {
     first.into_iter().chain(chars).collect()
 }
 
-/// Whether a procedure can fail.
-fn fallible(procedure: &procedure::Declaration) -> bool {
-    !matches!(procedure.error, Shape::Never)
-}
-
 /// A module's `index.d.ts`, declaring `types` when it's the root and each of `procedures`.
 fn declarations_file(
     types: Option<&Declarations>,
@@ -280,7 +275,7 @@ fn declarations_file(
     let mut body = types.map(|types| types.modules(&mut printer)).unwrap_or_default();
     body.extend(procedures.iter().map(|procedure| signature(&mut printer, procedure)));
     let mut imports = vec![printer.import_types(marker, specifier)];
-    if procedures.iter().any(|procedure| fallible(procedure)) {
+    if !procedures.is_empty() {
         imports.push(import(&ast, SPAN, ImportOrExportKind::Type, [("Result", RESULT)]));
     }
     printer.comments.end(&format!("//# sourceMappingURL={DECLARATIONS_FILE}.map"));
@@ -302,11 +297,7 @@ fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) 
 
     let request = types.ts(&Shape::Reference(procedure.named, &[]));
     let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
-    let mut value = types.ts(value);
-    if fallible(procedure) {
-        let error = types.ts(procedure.error);
-        value = reference(ast, RESULT, [value, error]);
-    }
+    let value = reference(ast, RESULT, [types.ts(value), types.ts(procedure.error)]);
     let (last, returned) = if let ReplyShape::AsyncIter(_) = procedure.reply {
         let signal = parameter(ast, "signal", Some(reference(ast, "AbortSignal", [])), false);
         let void = TSType::new_ts_void_keyword(SPAN, ast);
@@ -353,7 +344,7 @@ fn script(procedures: &[&procedure::Declaration]) -> File {
     File::Script(Codegen::new().build(&program).code)
 }
 
-/// `export const buy = (request, options) => $tryCall("game_types::shop::Buy", request, options);`
+/// `export const buy = (request, options) => $call("game_types::shop::Buy", request, options);`
 fn caller<'a>(ast: &AstBuilder<'a>, procedure: &procedure::Declaration) -> Statement<'a> {
     let named = (procedure.named)();
     let function = ast.allocator().alloc_str(&function_name(named));
@@ -384,11 +375,9 @@ fn caller<'a>(ast: &AstBuilder<'a>, procedure: &procedure::Declaration) -> State
 
 /// The `@taba-build/rpc` function that sends a procedure, and its name in a script.
 fn session(procedure: &procedure::Declaration) -> (&'static str, &'static str) {
-    match (procedure.reply, fallible(procedure)) {
-        (ReplyShape::Once(_), false) => ("call", "$call"),
-        (ReplyShape::Once(_), true) => ("tryCall", "$tryCall"),
-        (ReplyShape::AsyncIter(_), false) => ("subscribe", "$subscribe"),
-        (ReplyShape::AsyncIter(_), true) => ("trySubscribe", "$trySubscribe"),
+    match procedure.reply {
+        ReplyShape::Once(_) => ("call", "$call"),
+        ReplyShape::AsyncIter(_) => ("subscribe", "$subscribe"),
     }
 }
 

@@ -8,15 +8,6 @@ type Answer = taba.rpc.wire.Answer;
 type Frame = taba.rpc.wire.Frame;
 type Message = taba.rpc.wire.Message.Input;
 
-/** An app's `Err`. */
-class Failed {
-  readonly error: serde_json.value.Value;
-
-  constructor(error: serde_json.value.Value) {
-    this.error = error;
-  }
-}
-
 type Waiter<T> = {
   resolve: (answer: T) => void;
   reject: (reason: unknown) => void;
@@ -111,11 +102,11 @@ function take<T>(waiters: Waiters<T>, id: number): Waiter<T> | undefined {
   return waiter;
 }
 
-async function call<T>(
+async function call<T, E>(
   name: string,
   request: serde_json.value.Value.Input,
   { signal }: { signal?: AbortSignal } = {},
-): Promise<T> {
+): Promise<Result<T, E>> {
   signal?.throwIfAborted();
 
   const id = nextId++;
@@ -131,19 +122,19 @@ async function call<T>(
 
   switch (answer.kind) {
     case "Value":
-      return answer.value as T;
+      return { ok: true, value: answer.value } as Result<T, E>;
     case "Error":
-      return new Failed(answer.value) as T;
+      return { ok: false, error: answer.value } as Result<T, E>;
     case "Reject":
       throw answer.value;
   }
 }
 
-async function* subscribe<T>(
+async function* subscribe<T, E>(
   name: string,
   request: serde_json.value.Value.Input,
   signal: AbortSignal,
-): AsyncGenerator<T, void, undefined> {
+): AsyncGenerator<Result<T, E>, void, undefined> {
   signal.throwIfAborted();
 
   const id = nextId++;
@@ -162,10 +153,10 @@ async function* subscribe<T>(
       if (answer === null) return;
       switch (answer.kind) {
         case "Value":
-          yield answer.value as T;
+          yield { ok: true, value: answer.value } as Result<T, E>;
           break;
         case "Error":
-          yield new Failed(answer.value) as T;
+          yield { ok: false, error: answer.value } as Result<T, E>;
           return; // an app's error is a stream's last item
         case "Reject":
           throw answer.value;
@@ -175,24 +166,6 @@ async function* subscribe<T>(
     signal.removeEventListener("abort", cancel);
     if (!signal.aborted) cancel(); // an abort already cancelled
   }
-}
-
-async function tryCall<T, E>(...args: Parameters<Session["tryCall"]>): Promise<Result<T, E>> {
-  return outcome<T, E>(await call<serde_json.value.Value | Failed>(...args));
-}
-
-async function* trySubscribe<T, E>(
-  ...args: Parameters<Session["trySubscribe"]>
-): AsyncGenerator<Result<T, E>, void, undefined> {
-  for await (const value of subscribe<serde_json.value.Value | Failed>(...args))
-    yield outcome<T, E>(value);
-}
-
-/** The one place a `{ ok, ... }` is built. */
-function outcome<T, E>(value: serde_json.value.Value | Failed): Result<T, E> {
-  return value instanceof Failed
-    ? { ok: false, error: value.error as E }
-    : { ok: true, value: value as T };
 }
 
 /** Hands each frame to its waiter until a poll rejects. */
@@ -216,7 +189,7 @@ async function polls() {
 
 // main frame only, preventing iframes from affecting the page's session
 if (window.top === window) {
-  const instance = Object.freeze({ call, subscribe, tryCall, trySubscribe }) satisfies Session;
+  const instance = Object.freeze({ call, subscribe }) satisfies Session;
   Object.defineProperty(globalThis, SESSION, { value: instance });
   invoke<taba.rpc.sessions.SessionId>("taba::connect")
     .then((id) => {
