@@ -76,46 +76,45 @@ pub struct Batch(pub(crate) SessionId, pub(crate) Vec<Message>);
 
 /// What a poll returns.
 #[derive(Debug, Serialize, Output)]
-pub struct Frame {
-    /// Its message's id.
-    pub(crate) id: SafeInteger,
+#[serde(tag = "kind", content = "value")]
+pub enum Frame {
+    /// Answers a [`Message::Call`].
+    Call(SafeInteger, Answer),
 
-    /// Beside `id` on the wire.
-    #[serde(flatten)]
-    pub(crate) kind: Kind,
+    /// Answers a [`Message::Next`].
+    ///
+    /// `None` after a strand's last value.
+    Next(SafeInteger, Option<Answer>),
 }
 
-/// What a frame tells TypeScript.
+/// What a frame answers its message with.
 #[derive(Debug, Serialize, Output)]
 #[serde(tag = "kind", content = "value")]
-pub enum Kind {
+pub enum Answer {
     /// A handler's `Ok`.
     Value(Box<RawValue>),
 
     /// A handler's `Err`, which no frame follows.
     Error(Box<RawValue>),
 
-    /// After a stream's last value.
-    End,
-
     /// [`taba`](crate)'s own failure, rejected in TypeScript.
     Reject(Rejection),
 }
 
-impl Kind {
+impl Answer {
     /// Reject as [`Rejection::Unknown`].
     pub fn unknown(name: String) -> Self {
-        Kind::Reject(Rejection::Unknown(name))
+        Answer::Reject(Rejection::Unknown(name))
     }
 
     /// Reject as [`Rejection::Invalid`].
     pub fn invalid(error: serde_json::Error) -> Self {
-        Kind::Reject(Rejection::Invalid(error.to_string()))
+        Answer::Reject(Rejection::Invalid(error.to_string()))
     }
 
     /// Reject as [`Rejection::Unencodable`].
     pub fn unencodable(error: serde_json::Error) -> Self {
-        Kind::Reject(Rejection::Unencodable(error.to_string()))
+        Answer::Reject(Rejection::Unencodable(error.to_string()))
     }
 }
 
@@ -142,7 +141,7 @@ mod tests {
 
     use serde_json::value::RawValue;
 
-    use super::{Frame, Kind, Message, Rejection, SafeInteger};
+    use super::{Answer, Frame, Message, Rejection, SafeInteger};
 
     /// [`Number.MAX_SAFE_INTEGER`]'s example.
     ///
@@ -211,32 +210,32 @@ mod tests {
     fn every_frame_kind() {
         let json = |json: &str| RawValue::from_string(json.into()).unwrap();
         let frames = [
-            Frame { id: SafeInteger(0), kind: Kind::Value(json("4")) },
-            Frame { id: SafeInteger(1), kind: Kind::Error(json(r#""not enough ore""#)) },
-            Frame { id: SafeInteger(2), kind: Kind::End },
-            Frame { id: SafeInteger(3), kind: Kind::Reject(Rejection::Unknown("sell".into())) },
-            Frame {
-                id: SafeInteger(4),
-                kind: Kind::Reject(Rejection::Invalid("trailing comma".into())),
-            },
-            Frame {
-                id: SafeInteger(5),
-                kind: Kind::Reject(Rejection::Unencodable("key must be a string".into())),
-            },
-            Frame {
-                id: SafeInteger(6),
-                kind: Kind::Reject(Rejection::Panic("the mine flooded".into())),
-            },
+            Frame::Call(SafeInteger(0), Answer::Value(json("4"))),
+            Frame::Call(SafeInteger(1), Answer::Error(json(r#""not enough ore""#))),
+            Frame::Next(SafeInteger(2), None),
+            Frame::Call(SafeInteger(3), Answer::Reject(Rejection::Unknown("sell".into()))),
+            Frame::Call(
+                SafeInteger(4),
+                Answer::Reject(Rejection::Invalid("trailing comma".into())),
+            ),
+            Frame::Call(
+                SafeInteger(5),
+                Answer::Reject(Rejection::Unencodable("key must be a string".into())),
+            ),
+            Frame::Call(
+                SafeInteger(6),
+                Answer::Reject(Rejection::Panic("the mine flooded".into())),
+            ),
         ];
         let frames = frames.map(|frame| serde_json::to_string(&frame).unwrap());
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":0,"kind":"Value","value":4}
-        {"id":1,"kind":"Error","value":"not enough ore"}
-        {"id":2,"kind":"End"}
-        {"id":3,"kind":"Reject","value":{"kind":"Unknown","value":"sell"}}
-        {"id":4,"kind":"Reject","value":{"kind":"Invalid","value":"trailing comma"}}
-        {"id":5,"kind":"Reject","value":{"kind":"Unencodable","value":"key must be a string"}}
-        {"id":6,"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}
+        {"kind":"Call","value":[0,{"kind":"Value","value":4}]}
+        {"kind":"Call","value":[1,{"kind":"Error","value":"not enough ore"}]}
+        {"kind":"Next","value":[2,null]}
+        {"kind":"Call","value":[3,{"kind":"Reject","value":{"kind":"Unknown","value":"sell"}}]}
+        {"kind":"Call","value":[4,{"kind":"Reject","value":{"kind":"Invalid","value":"trailing comma"}}]}
+        {"kind":"Call","value":[5,{"kind":"Reject","value":{"kind":"Unencodable","value":"key must be a string"}}]}
+        {"kind":"Call","value":[6,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}]}
         "#);
     }
 }

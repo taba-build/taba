@@ -32,7 +32,8 @@
   };
   const encoder = new TextEncoder();
   const outbox = [];
-  const waiters = /* @__PURE__ */ new Map();
+  const calls = /* @__PURE__ */ new Map();
+  const iterators = /* @__PURE__ */ new Map();
   let session;
   let locked = true;
   let nextId = 0;
@@ -40,8 +41,10 @@
   /** Rejects every pending and later request with `reason`. */
   function fail(reason) {
     failed ??= { reason };
-    for (const waiter of waiters.values()) waiter.reject(reason);
-    waiters.clear();
+    for (const waiters of [calls, iterators]) {
+      for (const waiter of waiters.values()) waiter.reject(reason);
+      waiters.clear();
+    }
   }
   /** Batches `message` with whatever is queued when the next send starts. */
   function queue(message) {
@@ -66,9 +69,13 @@
           JSON.stringify(message);
           return true;
         } catch (reason) {
-          const id = idOf(message);
-          waiters.get(id)?.reject(reason);
-          waiters.delete(id);
+          switch (message.kind) {
+            case "Call":
+              take(calls, message.value[0])?.reject(reason);
+              break;
+            case "AsyncIter":
+              take(iterators, message.value[0])?.reject(reason);
+          }
           return false;
         }
       });
@@ -83,7 +90,7 @@
       ? message.value[0]
       : message.value;
   }
-  function wait(message) {
+  function wait(waiters, message) {
     return new Promise((resolve, reject) => {
       if (failed) {
         reject(failed.reason);
@@ -96,35 +103,42 @@
       queue(message);
     });
   }
+  function take(waiters, id) {
+    const waiter = waiters.get(id);
+    waiters.delete(id);
+    return waiter;
+  }
   async function call(name, request, { signal } = {}) {
     signal?.throwIfAborted();
     const id = nextId++;
     const cancel = () => {
-      waiters.get(id)?.reject(signal?.reason);
-      waiters.delete(id);
+      take(calls, id)?.reject(signal?.reason);
       queue({
         kind: "Cancel",
         value: id,
       });
     };
     signal?.addEventListener("abort", cancel);
-    try {
-      return (
-        await wait({
-          kind: "Call",
-          value: [id, name, request],
-        })
-      ).value;
-    } finally {
+    const answer = await wait(calls, {
+      kind: "Call",
+      value: [id, name, request],
+    }).finally(() => {
       signal?.removeEventListener("abort", cancel);
+    });
+    switch (answer.kind) {
+      case "Value":
+        return answer.value;
+      case "Error":
+        return new Failed(answer.value);
+      case "Reject":
+        throw answer.value;
     }
   }
   async function* subscribe(name, request, signal) {
     signal.throwIfAborted();
     const id = nextId++;
     const cancel = () => {
-      waiters.get(id)?.reject(signal.reason);
-      waiters.delete(id);
+      take(iterators, id)?.reject(signal.reason);
       queue({
         kind: "Cancel",
         value: id,
@@ -138,13 +152,21 @@
     try {
       for (;;) {
         signal.throwIfAborted();
-        const result = await wait({
+        const answer = await wait(iterators, {
           kind: "Next",
           value: id,
         });
-        if (result.done) return;
-        yield result.value;
-        if (result.value instanceof Failed) return;
+        if (answer === null) return;
+        switch (answer.kind) {
+          case "Value":
+            yield answer.value;
+            break;
+          case "Error":
+            yield new Failed(answer.value);
+            return;
+          case "Reject":
+            throw answer.value;
+        }
       }
     } finally {
       signal.removeEventListener("abort", cancel);
@@ -173,29 +195,17 @@
   async function polls() {
     for (;;) {
       const frame = await invoke("taba::poll", body(session));
-      const waiter = waiters.get(frame.id);
-      waiters.delete(frame.id);
       switch (frame.kind) {
-        case "Value":
-          waiter?.resolve({
-            done: false,
-            value: frame.value,
-          });
+        case "Call": {
+          const [id, answer] = frame.value;
+          take(calls, id)?.resolve(answer);
           break;
-        case "Error":
-          waiter?.resolve({
-            done: false,
-            value: new Failed(frame.value),
-          });
+        }
+        case "Next": {
+          const [id, answer] = frame.value;
+          take(iterators, id)?.resolve(answer);
           break;
-        case "End":
-          waiter?.resolve({
-            done: true,
-            value: void 0,
-          });
-          break;
-        case "Reject":
-          waiter?.reject(frame.value);
+        }
       }
     }
   }

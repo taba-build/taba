@@ -17,7 +17,7 @@ use tokio_util::task::JoinMap;
 
 use super::{
     Error, Router,
-    wire::{Batch, Frame, Kind, Message, Rejection, SafeInteger},
+    wire::{Answer, Batch, Frame, Message, Rejection, SafeInteger},
 };
 use crate::{Input, Output};
 
@@ -175,21 +175,20 @@ impl Session {
             Message::Call(id, name, request) => {
                 let router = Arc::clone(router);
                 let mailbox = self.mailbox.clone();
-                let task = mailbox.clone().guarded(id, async move {
-                    mailbox.post(id, router.call(&name, &request).await).await;
-                });
+                let task = async move {
+                    let answer = guarded(router.call(&name, &request)).await;
+                    mailbox.post(Frame::Call(id, answer)).await;
+                };
                 self.tasks.spawn_on(id, task, runtime);
             }
             Message::AsyncIter(id, name, request) => {
                 let router = Arc::clone(router);
 
                 // handler lazily starts at first `next`
-                let frames = async move { router.subscribe(&name, &request) }.flatten_stream();
+                let answers = async move { router.subscribe(&name, &request) }.flatten_stream();
 
                 let nexts = Arc::new(Semaphore::new(0));
-                let mailbox = self.mailbox.clone();
-                let delivered = mailbox.clone().deliver(id, frames, Arc::clone(&nexts));
-                let task = mailbox.guarded(id, delivered);
+                let task = self.mailbox.clone().deliver(id, answers, Arc::clone(&nexts));
                 self.tasks.spawn_on(id, task, runtime);
                 self.nexts.insert(id, nexts);
             }
@@ -211,38 +210,39 @@ impl Session {
 struct Mailbox(Sender<Frame>);
 
 impl Mailbox {
-    /// Waits for room, then posts `kind` under the request `id`.
-    async fn post(&self, id: SafeInteger, kind: Kind) {
+    /// Waits for room, then posts `frame`.
+    async fn post(&self, frame: Frame) {
         // send fails only once the session ends and drops the receiver
-        let _ = self.0.send(Frame { id, kind }).await;
+        let _ = self.0.send(frame).await;
     }
 
-    /// Answers each `next` with one frame, until the strand's first frame that isn't a value.
+    /// Answers each `next` with the strand's next answer, until one isn't a value.
     async fn deliver(
         self,
         id: SafeInteger,
-        frames: impl Stream<Item = Kind>,
+        answers: impl Stream<Item = Answer>,
         nexts: Arc<Semaphore>,
     ) {
-        let mut frames = pin!(frames);
+        let mut answers = pin!(answers);
         while let Ok(owed) = nexts.acquire().await {
             owed.forget();
-            let kind = frames.next().await.unwrap_or(Kind::End);
-            let is_last = !matches!(kind, Kind::Value(_));
-            self.post(id, kind).await;
+
+            let answer = guarded(answers.next()).await;
+            let is_last = !matches!(answer, Some(Answer::Value(_)));
+            self.post(Frame::Next(id, answer)).await;
             if is_last {
                 return;
             }
         }
     }
+}
 
-    /// Runs request `id`'s task, rejecting the request if the app's code panics.
-    async fn guarded(self, id: SafeInteger, task: impl Future<Output = ()>) {
-        if let Err(payload) = AssertUnwindSafe(task).catch_unwind().await {
-            let message = panic_message(&*payload).to_owned();
-            self.post(id, Kind::Reject(Rejection::Panic(message))).await;
-        }
-    }
+/// Awaits `answer`, rejecting the request if the app's code panics.
+async fn guarded<T: From<Answer>>(answer: impl Future<Output = T>) -> T {
+    AssertUnwindSafe(answer).catch_unwind().await.unwrap_or_else(|payload| {
+        let message = panic_message(&*payload).to_owned();
+        Answer::Reject(Rejection::Panic(message)).into()
+    })
 }
 
 /// Taken from `std::panicking::payload_as_str`.
@@ -319,7 +319,7 @@ mod tests {
         let id = backend.sessions.connect("main");
         let call = json!([{ "kind": "Call", "value": [42, "taba::rpc::tests::Buy", { "generator": "Drill" }] }]);
         backend.send("main", id, call).unwrap();
-        insta::assert_snapshot!(backend.poll("main", id), @r#"{"id":42,"kind":"Value","value":3}"#);
+        insta::assert_snapshot!(backend.poll("main", id), @r#"{"kind":"Call","value":[42,{"kind":"Value","value":3}]}"#);
     }
 
     #[test]
@@ -347,11 +347,11 @@ mod tests {
             backend.poll("main", id)
         });
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":1,"kind":"Value","value":10}
-        {"id":0,"kind":"Value","value":3}
-        {"id":2,"kind":"Value","value":10}
-        {"id":0,"kind":"Value","value":6}
-        {"id":0,"kind":"End"}
+        {"kind":"Call","value":[1,{"kind":"Value","value":10}]}
+        {"kind":"Next","value":[0,{"kind":"Value","value":3}]}
+        {"kind":"Call","value":[2,{"kind":"Value","value":10}]}
+        {"kind":"Next","value":[0,{"kind":"Value","value":6}]}
+        {"kind":"Next","value":[0,null]}
         "#);
     }
 
@@ -371,8 +371,8 @@ mod tests {
         backend.send("main", id, batch).unwrap();
         let frames = [backend.poll("main", id), backend.poll("main", id)];
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":0,"kind":"Value","value":3}
-        {"id":0,"kind":"Value","value":6}
+        {"kind":"Next","value":[0,{"kind":"Value","value":3}]}
+        {"kind":"Next","value":[0,{"kind":"Value","value":6}]}
         "#);
     }
 
@@ -395,8 +395,8 @@ mod tests {
             backend.poll("main", id)
         });
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":1,"kind":"Value","value":10}
-        {"id":0,"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}
+        {"kind":"Call","value":[1,{"kind":"Value","value":10}]}
+        {"kind":"Next","value":[0,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}]}
         "#);
     }
 
@@ -414,7 +414,7 @@ mod tests {
             { "kind": "Call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
         ]);
         backend.send("main", id, batch).unwrap();
-        insta::assert_snapshot!(backend.poll("main", id), @r#"{"id":1,"kind":"Value","value":10}"#);
+        insta::assert_snapshot!(backend.poll("main", id), @r#"{"kind":"Call","value":[1,{"kind":"Value","value":10}]}"#);
     }
 
     #[test]
@@ -439,8 +439,8 @@ mod tests {
             backend.poll("main", id)
         });
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":0,"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}
-        {"id":1,"kind":"Value","value":10}
+        {"kind":"Next","value":[0,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}]}
+        {"kind":"Call","value":[1,{"kind":"Value","value":10}]}
         "#);
     }
 
@@ -475,7 +475,7 @@ mod tests {
         let answered = backend.poll("main", id);
         insta::assert_snapshot!([elsewhere, answered].join("\n"), @r#"
         this session has ended
-        {"id":0,"kind":"Value","value":10}
+        {"kind":"Call","value":[0,{"kind":"Value","value":10}]}
         "#);
     }
 

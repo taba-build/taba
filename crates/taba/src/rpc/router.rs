@@ -13,7 +13,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::value::{RawValue, to_raw_value};
 
 use self::sealed::Erased;
-use super::wire::Kind;
+use super::wire::Answer;
 use crate::{IntoReply, Once, Procedure, Procedures, Strand};
 
 /// A [`Router`] being assembled.
@@ -62,7 +62,7 @@ impl<S> Builder<S> {
     {
         let parsed = move |request: &RawValue| match serde_json::from_str::<P>(request.get()) {
             Ok(request) => Ok(handler.call(state.clone(), request)),
-            Err(error) => Err(Kind::invalid(error)),
+            Err(error) => Err(Answer::invalid(error)),
         };
         let erased = H::Return::erase(parsed);
         self.names.entry(P::named().path()).or_default().handlers.push(erased);
@@ -150,22 +150,22 @@ impl Router {
     }
 
     /// Replies to a call.
-    pub(crate) async fn call(&self, name: &str, request: &RawValue) -> Kind {
+    pub(crate) async fn call(&self, name: &str, request: &RawValue) -> Answer {
         match self.handlers.get(name) {
             Some(Erased::Call(call)) => call(request).await,
-            _ => Kind::unknown(name.to_string()),
+            _ => Answer::unknown(name.to_string()),
         }
     }
 
-    /// Replies to a subscription, a frame per item, until its handler's stream ends.
+    /// Replies to a subscription, an answer per item, until its handler's stream ends.
     pub(crate) fn subscribe(
         &self,
         name: &str,
         request: &RawValue,
-    ) -> impl Stream<Item = Kind> + Send + use<> {
+    ) -> impl Stream<Item = Answer> + Send + use<> {
         match self.handlers.get(name) {
             Some(Erased::Strand(strand)) => strand(request),
-            _ => stream::once(ready(Kind::unknown(name.to_string()))).boxed(),
+            _ => stream::once(ready(Answer::unknown(name.to_string()))).boxed(),
         }
     }
 }
@@ -178,7 +178,7 @@ impl Router {
 /// [Sealed](https://rust-lang.github.io/api-guidelines/future-proofing.html#sealed-traits-protect-against-downstream-implementations-c-sealed).
 pub trait Replies<R, E>: Sized {
     #[doc(hidden)]
-    fn erase(parsed: impl Fn(&RawValue) -> Result<Self, Kind> + Send + Sync + 'static) -> Erased;
+    fn erase(parsed: impl Fn(&RawValue) -> Result<Self, Answer> + Send + Sync + 'static) -> Erased;
 }
 
 impl<Fut, T, E> Replies<Once<T>, E> for Fut
@@ -187,7 +187,7 @@ where
     T: Serialize + 'static,
     E: Serialize + 'static,
 {
-    fn erase(parsed: impl Fn(&RawValue) -> Result<Fut, Kind> + Send + Sync + 'static) -> Erased {
+    fn erase(parsed: impl Fn(&RawValue) -> Result<Fut, Answer> + Send + Sync + 'static) -> Erased {
         Erased::Call(Box::new(move |request| match parsed(request) {
             Ok(future) => future.map(reply).boxed(),
             Err(reject) => ready(reject).boxed(),
@@ -201,7 +201,7 @@ where
     T: Serialize + 'static,
     E: Serialize + 'static,
 {
-    fn erase(parsed: impl Fn(&RawValue) -> Result<St, Kind> + Send + Sync + 'static) -> Erased {
+    fn erase(parsed: impl Fn(&RawValue) -> Result<St, Answer> + Send + Sync + 'static) -> Erased {
         Erased::Strand(Box::new(move |request| match parsed(request) {
             Ok(stream) => stream.map(reply).boxed(),
             Err(reject) => stream::once(ready(reject)).boxed(),
@@ -220,12 +220,12 @@ mod sealed {
     use futures_util::{future::BoxFuture, stream::BoxStream};
     use serde_json::value::RawValue;
 
-    use crate::rpc::wire::Kind;
+    use crate::rpc::wire::Answer;
 
     /// A handler and its state, ready for the router.
     pub enum Erased {
-        Call(OnRequest<BoxFuture<'static, Kind>>),
-        Strand(OnRequest<BoxStream<'static, Kind>>),
+        Call(OnRequest<BoxFuture<'static, Answer>>),
+        Strand(OnRequest<BoxStream<'static, Answer>>),
     }
 
     /// Parses a request and starts its handler, so the reply borrows nothing.
@@ -238,13 +238,13 @@ mod sealed {
     }
 }
 
-/// A handler's result as its frame, rejected when serde can't encode it.
-fn reply<T: Serialize, E: Serialize>(result: Result<T, E>) -> Kind {
+/// A handler's result as its answer, rejected when serde can't encode it.
+fn reply<T: Serialize, E: Serialize>(result: Result<T, E>) -> Answer {
     let encoded = match result {
-        Ok(output) => to_raw_value(&output).map(Kind::Value),
-        Err(error) => to_raw_value(&error).map(Kind::Error),
+        Ok(output) => to_raw_value(&output).map(Answer::Value),
+        Err(error) => to_raw_value(&error).map(Answer::Error),
     };
-    encoded.unwrap_or_else(Kind::unencodable)
+    encoded.unwrap_or_else(Answer::unencodable)
 }
 
 /// Failed to build a [`Router`].
