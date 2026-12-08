@@ -72,18 +72,18 @@ declare namespace taba.rpc.wire {
   /** What a frame tells TypeScript. */
   export type Kind =
     | {
-        kind: "value";
+        kind: "Value";
         value: $.serde_json.value.Value;
       }
     | {
-        kind: "error";
+        kind: "Error";
         value: $.serde_json.value.Value;
       }
     | {
-        kind: "end";
+        kind: "End";
       }
     | {
-        kind: "reject";
+        kind: "Reject";
         value: $.taba.rpc.wire.Rejection;
       };
   export namespace Message {
@@ -94,38 +94,38 @@ declare namespace taba.rpc.wire {
      */
     export type Input =
       | {
-          kind: "call";
+          kind: "Call";
           value: [number, string, $.serde_json.value.Value.Input];
         }
       | {
-          kind: "subscribe";
+          kind: "AsyncIter";
           value: [number, string, $.serde_json.value.Value.Input];
         }
       | {
-          kind: "next";
+          kind: "Next";
           value: number;
         }
       | {
-          kind: "cancel";
+          kind: "Cancel";
           value: number;
         };
   }
   /** Why [`taba`](crate) rejected a request. */
   export type Rejection =
     | {
-        kind: "unknown";
+        kind: "Unknown";
         value: string;
       }
     | {
-        kind: "invalid";
+        kind: "Invalid";
         value: string;
       }
     | {
-        kind: "unencodable";
+        kind: "Unencodable";
         value: string;
       }
     | {
-        kind: "panic";
+        kind: "Panic";
         value: string;
       };
 }

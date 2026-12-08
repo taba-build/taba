@@ -180,7 +180,7 @@ impl Session {
                 });
                 self.tasks.spawn_on(id, task, runtime);
             }
-            Message::Subscribe(id, name, request) => {
+            Message::AsyncIter(id, name, request) => {
                 let router = Arc::clone(router);
 
                 // handler lazily starts at first `next`
@@ -317,9 +317,9 @@ mod tests {
         let builder = Router::builder([Procedures::new().declare::<Buy>()]);
         let backend = Backend::new(builder.handle(buy).build().unwrap());
         let id = backend.sessions.connect("main");
-        let call = json!([{ "kind": "call", "value": [42, "taba::rpc::tests::Buy", { "generator": "Drill" }] }]);
+        let call = json!([{ "kind": "Call", "value": [42, "taba::rpc::tests::Buy", { "generator": "Drill" }] }]);
         backend.send("main", id, call).unwrap();
-        insta::assert_snapshot!(backend.poll("main", id), @r#"{"id":42,"kind":"value","value":3}"#);
+        insta::assert_snapshot!(backend.poll("main", id), @r#"{"id":42,"kind":"Value","value":3}"#);
     }
 
     #[test]
@@ -331,27 +331,27 @@ mod tests {
         let id = backend.sessions.connect("main");
         let batches = [
             json!([
-                { "kind": "subscribe", "value": [0, "taba::rpc::tests::Ore", null] },
-                { "kind": "call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
+                { "kind": "AsyncIter", "value": [0, "taba::rpc::tests::Ore", null] },
+                { "kind": "Call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
             ]),
             json!([
-                { "kind": "next", "value": 0 },
-                { "kind": "call", "value": [2, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
+                { "kind": "Next", "value": 0 },
+                { "kind": "Call", "value": [2, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
             ]),
             json!([]),
-            json!([{ "kind": "next", "value": 0 }]),
-            json!([{ "kind": "next", "value": 0 }]),
+            json!([{ "kind": "Next", "value": 0 }]),
+            json!([{ "kind": "Next", "value": 0 }]),
         ];
         let frames = batches.map(|batch| {
             backend.send("main", id, batch).unwrap();
             backend.poll("main", id)
         });
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":1,"kind":"value","value":10}
-        {"id":0,"kind":"value","value":3}
-        {"id":2,"kind":"value","value":10}
-        {"id":0,"kind":"value","value":6}
-        {"id":0,"kind":"end"}
+        {"id":1,"kind":"Value","value":10}
+        {"id":0,"kind":"Value","value":3}
+        {"id":2,"kind":"Value","value":10}
+        {"id":0,"kind":"Value","value":6}
+        {"id":0,"kind":"End"}
         "#);
     }
 
@@ -363,16 +363,16 @@ mod tests {
         let backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let id = backend.sessions.connect("main");
         let batch = json!([
-            { "kind": "subscribe", "value": [0, "taba::rpc::tests::Ore", null] },
-            { "kind": "next", "value": 0 },
-            { "kind": "next", "value": 0 },
-            { "kind": "call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
+            { "kind": "AsyncIter", "value": [0, "taba::rpc::tests::Ore", null] },
+            { "kind": "Next", "value": 0 },
+            { "kind": "Next", "value": 0 },
+            { "kind": "Call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
         ]);
         backend.send("main", id, batch).unwrap();
         let frames = [backend.poll("main", id), backend.poll("main", id)];
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":0,"kind":"value","value":3}
-        {"id":0,"kind":"value","value":6}
+        {"id":0,"kind":"Value","value":3}
+        {"id":0,"kind":"Value","value":6}
         "#);
     }
 
@@ -385,18 +385,18 @@ mod tests {
         let id = backend.sessions.connect("main");
         let batches = [
             json!([
-                { "kind": "subscribe", "value": [0, "taba::rpc::tests::Ore", null] },
-                { "kind": "call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
+                { "kind": "AsyncIter", "value": [0, "taba::rpc::tests::Ore", null] },
+                { "kind": "Call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
             ]),
-            json!([{ "kind": "next", "value": 0 }]),
+            json!([{ "kind": "Next", "value": 0 }]),
         ];
         let frames = batches.map(|batch| {
             backend.send("main", id, batch).unwrap();
             backend.poll("main", id)
         });
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":1,"kind":"value","value":10}
-        {"id":0,"kind":"reject","value":{"kind":"panic","value":"the mine flooded"}}
+        {"id":1,"kind":"Value","value":10}
+        {"id":0,"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}
         "#);
     }
 
@@ -408,13 +408,13 @@ mod tests {
         let backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let id = backend.sessions.connect("main");
         let batch = json!([
-            { "kind": "subscribe", "value": [0, "taba::rpc::tests::Ore", null] },
-            { "kind": "cancel", "value": 0 },
-            { "kind": "next", "value": 0 },
-            { "kind": "call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
+            { "kind": "AsyncIter", "value": [0, "taba::rpc::tests::Ore", null] },
+            { "kind": "Cancel", "value": 0 },
+            { "kind": "Next", "value": 0 },
+            { "kind": "Call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] },
         ]);
         backend.send("main", id, batch).unwrap();
-        insta::assert_snapshot!(backend.poll("main", id), @r#"{"id":1,"kind":"value","value":10}"#);
+        insta::assert_snapshot!(backend.poll("main", id), @r#"{"id":1,"kind":"Value","value":10}"#);
     }
 
     #[test]
@@ -429,18 +429,18 @@ mod tests {
         let id = backend.sessions.connect("main");
         let batches = [
             json!([
-                { "kind": "subscribe", "value": [0, "taba::rpc::tests::Ore", null] },
-                { "kind": "next", "value": 0 },
+                { "kind": "AsyncIter", "value": [0, "taba::rpc::tests::Ore", null] },
+                { "kind": "Next", "value": 0 },
             ]),
-            json!([{ "kind": "call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] }]),
+            json!([{ "kind": "Call", "value": [1, "taba::rpc::tests::Buy", { "generator": "Drill" }] }]),
         ];
         let frames = batches.map(|batch| {
             backend.send("main", id, batch).unwrap();
             backend.poll("main", id)
         });
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":0,"kind":"reject","value":{"kind":"panic","value":"the mine flooded at depth 3"}}
-        {"id":1,"kind":"value","value":10}
+        {"id":0,"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}
+        {"id":1,"kind":"Value","value":10}
         "#);
     }
 
@@ -469,13 +469,13 @@ mod tests {
         let builder = Router::builder([Procedures::new().declare::<Buy>()]);
         let backend = Backend::new(builder.handle(buy).build().unwrap());
         let id = backend.sessions.connect("main");
-        let call = json!([{ "kind": "call", "value": [0, "taba::rpc::tests::Buy", { "generator": "Drill" }] }]);
+        let call = json!([{ "kind": "Call", "value": [0, "taba::rpc::tests::Buy", { "generator": "Drill" }] }]);
         let elsewhere = backend.send("other", id, call.clone()).unwrap_err().to_string();
         backend.send("main", id, call).unwrap();
         let answered = backend.poll("main", id);
         insta::assert_snapshot!([elsewhere, answered].join("\n"), @r#"
         this session has ended
-        {"id":0,"kind":"value","value":10}
+        {"id":0,"kind":"Value","value":10}
         "#);
     }
 

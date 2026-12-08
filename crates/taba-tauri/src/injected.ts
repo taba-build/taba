@@ -78,7 +78,7 @@ function body(value: taba.rpc.wire.Batch.Input | taba.rpc.sessions.SessionId.Inp
 }
 
 function idOf(message: Message): number {
-  return message.kind === "call" || message.kind === "subscribe" ? message.value[0] : message.value;
+  return message.kind === "Call" || message.kind === "AsyncIter" ? message.value[0] : message.value;
 }
 
 function wait(message: Message): Promise<IteratorResult<Answer, undefined>> {
@@ -102,11 +102,11 @@ async function call<T>(
   const cancel = () => {
     waiters.get(id)?.reject(signal?.reason);
     waiters.delete(id);
-    queue({ kind: "cancel", value: id });
+    queue({ kind: "Cancel", value: id });
   };
   signal?.addEventListener("abort", cancel);
   try {
-    const result = await wait({ kind: "call", value: [id, name, request] });
+    const result = await wait({ kind: "Call", value: [id, name, request] });
     return result.value as T;
   } finally {
     signal?.removeEventListener("abort", cancel);
@@ -123,14 +123,14 @@ async function* subscribe<T>(
   const cancel = () => {
     waiters.get(id)?.reject(signal.reason);
     waiters.delete(id);
-    queue({ kind: "cancel", value: id });
+    queue({ kind: "Cancel", value: id });
   };
   signal.addEventListener("abort", cancel);
-  queue({ kind: "subscribe", value: [id, name, request] });
+  queue({ kind: "AsyncIter", value: [id, name, request] });
   try {
     for (;;) {
       signal.throwIfAborted();
-      const result = await wait({ kind: "next", value: id });
+      const result = await wait({ kind: "Next", value: id });
       if (result.done) return;
       yield result.value as T;
       if (result.value instanceof Failed) return; // an app's error is a stream's last item
@@ -165,16 +165,16 @@ async function polls() {
     const waiter = waiters.get(frame.id);
     waiters.delete(frame.id);
     switch (frame.kind) {
-      case "value":
+      case "Value":
         waiter?.resolve({ done: false, value: frame.value });
         break;
-      case "error":
+      case "Error":
         waiter?.resolve({ done: false, value: new Failed(frame.value) });
         break;
-      case "end":
+      case "End":
         waiter?.resolve({ done: true, value: undefined });
         break;
-      case "reject":
+      case "Reject":
         waiter?.reject(frame.value);
         break;
     }

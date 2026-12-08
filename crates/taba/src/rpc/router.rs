@@ -318,12 +318,12 @@ mod tests {
             serde_json::to_string(&reply).unwrap()
         });
         insta::assert_snapshot!(replies.join("\n"), @r#"
-        {"kind":"value","value":3}
-        {"kind":"error","value":{"CantAfford":{"missing":30}}}
-        {"kind":"reject","value":{"kind":"invalid","value":"missing field `generator` at line 1 column 20"}}
-        {"kind":"value","value":9}
-        {"kind":"reject","value":{"kind":"unknown","value":"taba::rpc::tests::Hire"}}
-        {"kind":"reject","value":{"kind":"unknown","value":"taba::rpc::tests::Ore"}}
+        {"kind":"Value","value":3}
+        {"kind":"Error","value":{"CantAfford":{"missing":30}}}
+        {"kind":"Reject","value":{"kind":"Invalid","value":"missing field `generator` at line 1 column 20"}}
+        {"kind":"Value","value":9}
+        {"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Hire"}}
+        {"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Ore"}}
         "#);
 
         let subscriptions = [
@@ -337,9 +337,9 @@ mod tests {
             serde_json::to_string(&frames).unwrap()
         });
         insta::assert_snapshot!(strands.join("\n"), @r#"
-        [{"kind":"value","value":3},{"kind":"value","value":6}]
-        [{"kind":"reject","value":{"kind":"invalid","value":"invalid type: integer `7`, expected unit struct Ore at line 1 column 1"}}]
-        [{"kind":"reject","value":{"kind":"unknown","value":"taba::rpc::tests::Buy"}}]
+        [{"kind":"Value","value":3},{"kind":"Value","value":6}]
+        [{"kind":"Reject","value":{"kind":"Invalid","value":"invalid type: integer `7`, expected unit struct Ore at line 1 column 1"}}]
+        [{"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Buy"}}]
         "#);
     }
 

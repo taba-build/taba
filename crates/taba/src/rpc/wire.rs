@@ -55,18 +55,18 @@ impl Input for SafeInteger {
 ///
 /// `value` comes last for [`RawValue`]'s deferred parsing.
 #[derive(Debug, Deserialize, Input)]
-#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+#[serde(tag = "kind", content = "value")]
 pub enum Message {
     /// Answered once.
     Call(SafeInteger, String, Box<RawValue>),
 
     /// Answered once per [`Next`](Self::Next).
-    Subscribe(SafeInteger, String, Box<RawValue>),
+    AsyncIter(SafeInteger, String, Box<RawValue>),
 
     /// Pulls one value.
     Next(SafeInteger),
 
-    /// Abort a call or subscription's task.
+    /// Abort a call or async iterator's task.
     Cancel(SafeInteger),
 }
 
@@ -87,7 +87,7 @@ pub struct Frame {
 
 /// What a frame tells TypeScript.
 #[derive(Debug, Serialize, Output)]
-#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+#[serde(tag = "kind", content = "value")]
 pub enum Kind {
     /// A handler's `Ok`.
     Value(Box<RawValue>),
@@ -121,7 +121,7 @@ impl Kind {
 
 /// Why [`taba`](crate) rejected a request.
 #[derive(Debug, Serialize, Output)]
-#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+#[serde(tag = "kind", content = "value")]
 pub enum Rejection {
     /// No procedure by this name answers the request.
     Unknown(String),
@@ -167,10 +167,10 @@ mod tests {
     #[test]
     fn every_message_kind() {
         let batch = r#"[
-            {"kind":"call","value":[7,"buy",{"generator":"drill"}]},
-            {"kind":"subscribe","value":[8,"resources",{"resource":"ore"}]},
-            {"kind":"next","value":8},
-            {"kind":"cancel","value":8}
+            {"kind":"Call","value":[7,"buy",{"generator":"drill"}]},
+            {"kind":"AsyncIter","value":[8,"resources",{"resource":"ore"}]},
+            {"kind":"Next","value":8},
+            {"kind":"Cancel","value":8}
         ]"#;
         let batch: Vec<Message> = serde_json::from_str(batch).unwrap();
         insta::assert_debug_snapshot!(batch, @r#"
@@ -184,7 +184,7 @@ mod tests {
                     {"generator":"drill"},
                 ),
             ),
-            Subscribe(
+            AsyncIter(
                 SafeInteger(
                     8,
                 ),
@@ -230,13 +230,13 @@ mod tests {
         ];
         let frames = frames.map(|frame| serde_json::to_string(&frame).unwrap());
         insta::assert_snapshot!(frames.join("\n"), @r#"
-        {"id":0,"kind":"value","value":4}
-        {"id":1,"kind":"error","value":"not enough ore"}
-        {"id":2,"kind":"end"}
-        {"id":3,"kind":"reject","value":{"kind":"unknown","value":"sell"}}
-        {"id":4,"kind":"reject","value":{"kind":"invalid","value":"trailing comma"}}
-        {"id":5,"kind":"reject","value":{"kind":"unencodable","value":"key must be a string"}}
-        {"id":6,"kind":"reject","value":{"kind":"panic","value":"the mine flooded"}}
+        {"id":0,"kind":"Value","value":4}
+        {"id":1,"kind":"Error","value":"not enough ore"}
+        {"id":2,"kind":"End"}
+        {"id":3,"kind":"Reject","value":{"kind":"Unknown","value":"sell"}}
+        {"id":4,"kind":"Reject","value":{"kind":"Invalid","value":"trailing comma"}}
+        {"id":5,"kind":"Reject","value":{"kind":"Unencodable","value":"key must be a string"}}
+        {"id":6,"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}
         "#);
     }
 }

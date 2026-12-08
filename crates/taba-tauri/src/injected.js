@@ -79,7 +79,7 @@
     return encoder.encode(JSON.stringify(value));
   }
   function idOf(message) {
-    return message.kind === "call" || message.kind === "subscribe"
+    return message.kind === "Call" || message.kind === "AsyncIter"
       ? message.value[0]
       : message.value;
   }
@@ -103,7 +103,7 @@
       waiters.get(id)?.reject(signal?.reason);
       waiters.delete(id);
       queue({
-        kind: "cancel",
+        kind: "Cancel",
         value: id,
       });
     };
@@ -111,7 +111,7 @@
     try {
       return (
         await wait({
-          kind: "call",
+          kind: "Call",
           value: [id, name, request],
         })
       ).value;
@@ -126,20 +126,20 @@
       waiters.get(id)?.reject(signal.reason);
       waiters.delete(id);
       queue({
-        kind: "cancel",
+        kind: "Cancel",
         value: id,
       });
     };
     signal.addEventListener("abort", cancel);
     queue({
-      kind: "subscribe",
+      kind: "AsyncIter",
       value: [id, name, request],
     });
     try {
       for (;;) {
         signal.throwIfAborted();
         const result = await wait({
-          kind: "next",
+          kind: "Next",
           value: id,
         });
         if (result.done) return;
@@ -176,25 +176,25 @@
       const waiter = waiters.get(frame.id);
       waiters.delete(frame.id);
       switch (frame.kind) {
-        case "value":
+        case "Value":
           waiter?.resolve({
             done: false,
             value: frame.value,
           });
           break;
-        case "error":
+        case "Error":
           waiter?.resolve({
             done: false,
             value: new Failed(frame.value),
           });
           break;
-        case "end":
+        case "End":
           waiter?.resolve({
             done: true,
             value: void 0,
           });
           break;
-        case "reject":
+        case "Reject":
           waiter?.reject(frame.value);
       }
     }
