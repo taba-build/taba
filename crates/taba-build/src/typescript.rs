@@ -11,7 +11,7 @@ use std::{
 };
 
 use taba::{
-    __private::typescript::{Direction, Named, Object, Property, Rest, Shape},
+    __private::typescript::{Direction, Named, Object, Optionality, Property, Rest, Shape},
     Input, Output,
 };
 use taba_rolldown::oxc::{
@@ -562,7 +562,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
             members.push(TSSignature::new_ts_property_signature(
                 span,
                 false,
-                property.optional,
+                property.optionality == Optionality::Optional,
                 false,
                 key,
                 Some(TSTypeAnnotation::boxed(SPAN, shape, ast)),

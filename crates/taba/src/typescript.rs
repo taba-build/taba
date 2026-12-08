@@ -25,8 +25,8 @@ use core::{fmt::Debug, hash::Hash, marker::PhantomData, panic::Location};
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        Direction, Input, Named, Object, Output, Parameter, Placeholder, Property, Request, Rest,
-        Shape,
+        Direction, Input, Named, Object, Optionality, Output, Parameter, Placeholder, Property,
+        Request, Rest, Shape,
     };
 }
 
@@ -114,10 +114,20 @@ pub struct Property {
     pub location: &'static Location<'static>,
 
     /// Whether the key may be missing.
-    pub optional: bool,
+    pub optionality: Optionality,
 
     /// The value's shape.
     pub shape: Shape,
+}
+
+/// Whether an [`Object`]'s key may be missing.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Optionality {
+    /// `key: T`.
+    Required,
+
+    /// `key?: T`.
+    Optional,
 }
 
 /// A type the derives describe, where it's defined.
@@ -193,7 +203,7 @@ pub trait Output {
 pub trait Input {
     /// Whether a struct field of this type may be missing when read.
     #[doc(hidden)]
-    const __OPTIONAL: bool = false;
+    const __OPTIONALITY: Optionality = Optionality::Required;
 
     #[doc(hidden)]
     const __SHAPE: Shape;
@@ -267,7 +277,7 @@ impl<T: Output + ?Sized> Output for Box<T> {
 }
 
 impl<T: Input> Input for Box<T> {
-    const __OPTIONAL: bool = T::__OPTIONAL;
+    const __OPTIONALITY: Optionality = T::__OPTIONALITY;
     const __SHAPE: Shape = T::__SHAPE;
 
     // `T::__TAGGED` would cycle on recursive types
@@ -282,7 +292,7 @@ impl<T: Output> Output for Option<T> {
 }
 
 impl<T: Input> Input for Option<T> {
-    const __OPTIONAL: bool = true;
+    const __OPTIONALITY: Optionality = Optionality::Optional;
     const __SHAPE: Shape = Shape::Union(&[T::__SHAPE, Shape::Null]);
 
     // serde never reads one beside a tag as `None`

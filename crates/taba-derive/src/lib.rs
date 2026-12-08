@@ -131,10 +131,10 @@ impl Direction {
         quote!(<#ty as #path>::__TAGGED)
     }
 
-    fn optional(self, ty: impl ToTokens) -> Option<Tokens> {
+    fn optionality(self, ty: impl ToTokens) -> Option<Tokens> {
         match self {
             Direction::Output => None,
-            Direction::Input => Some(quote!(<#ty as _taba::Input>::__OPTIONAL)),
+            Direction::Input => Some(quote!(<#ty as _taba::Input>::__OPTIONALITY)),
         }
     }
 
@@ -559,7 +559,7 @@ impl<'a> Expander<'a> {
         let predicates = where_clause.map(|clause| &clause.predicates);
         let inner = self.inner();
         let inner_bound = self.inner_bound(inner);
-        let optional = self.optional();
+        let optionality = self.optionality();
         let tagged = self.tagged(inner);
         quote! {
             impl #impl_generics #path for #ident #ty_generics
@@ -569,7 +569,7 @@ impl<'a> Expander<'a> {
                 #predicates
             {
                 const __SHAPE: _taba::Shape = #reference;
-                #optional
+                #optionality
                 #tagged
             }
         }
@@ -617,11 +617,11 @@ impl<'a> Expander<'a> {
         }
     }
 
-    /// The type's `__OPTIONAL` item, if it has one.
-    fn optional(&self) -> Option<Tokens> {
+    /// The type's `__OPTIONALITY` item, if it has one.
+    fn optionality(&self) -> Option<Tokens> {
         let Source::Through(ty) = self.source else { return None };
-        let optional = self.direction.optional(ty)?;
-        Some(quote!(const __OPTIONAL: bool = #optional;))
+        let optionality = self.direction.optionality(ty)?;
+        Some(quote!(const __OPTIONALITY: _taba::Optionality = #optionality;))
     }
 
     /// The type serde hands the value to, whose impl this one takes items from.
@@ -698,7 +698,7 @@ impl<'a> Expander<'a> {
 
     fn property(&self, field: &Field) -> Tokens {
         let key = self.direction.name(field.attrs.name());
-        let optional = self.optional_key(field);
+        let optionality = self.key_optionality(field);
         let docs = docs(&field.original.attrs);
         let location = location(field.member.span());
         let shape = self.direction.shape(field.ty);
@@ -706,7 +706,7 @@ impl<'a> Expander<'a> {
             _taba::Property {
                 key: #key,
                 location: #location,
-                optional: #optional,
+                optionality: #optionality,
                 docs: #docs,
                 shape: #shape,
             }
@@ -714,17 +714,17 @@ impl<'a> Expander<'a> {
     }
 
     /// Whether serde lets the field's key be missing.
-    fn optional_key(&self, field: &Field) -> Tokens {
+    fn key_optionality(&self, field: &Field) -> Tokens {
         let skipped = self.direction.skips_if(&field.attrs);
         let defaulted = self.direction.defaults(&self.container.attrs, &field.attrs);
         if skipped || defaulted {
-            return quote!(true);
+            return quote!(_taba::Optionality::Optional);
         }
         // serde requires the key under `with` or `deserialize_with`, even for an `Option`
         if self.direction.hides(&field.attrs) {
-            return quote!(false);
+            return quote!(_taba::Optionality::Required);
         }
-        self.direction.optional(field.ty).unwrap_or_else(|| quote!(false))
+        self.direction.optionality(field.ty).unwrap_or_else(|| quote!(_taba::Optionality::Required))
     }
 
     fn variants(&self, variants: &[Variant]) -> Tokens {
@@ -847,7 +847,7 @@ fn required(key: &str, span: Span, shape: Tokens) -> Tokens {
         _taba::Property {
             key: #key,
             location: #location,
-            optional: false,
+            optionality: _taba::Optionality::Required,
             docs: &[],
             shape: #shape,
         }
