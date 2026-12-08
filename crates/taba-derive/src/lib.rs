@@ -22,9 +22,10 @@
 //! * `flatten` with `deny_unknown_fields` (serde's docs rule out the pair)
 //! * a const parameter the JSON uses (TypeScript has none)
 //!
-//! `#[taba(with = "Type")]` names a type with the same JSON, for both directions. Its
+//! `#[taba(with = "Type")]` describes a field or type as `Type`, for both directions. Its
 //! `serialize_with` and `deserialize_with` keys do the same for [`Output`](macro@Output) or
-//! [`Input`](macro@Input) alone.
+//! [`Input`](macro@Input) alone. Serde has to treat the field or type like `Type`, inside an
+//! internally tagged enum too.
 //!
 //! Use it on a field that has serde's `with`, `serialize_with` or `deserialize_with`, or whose type
 //! is from another crate. Use it on a type whose serde impls you wrote by hand.
@@ -237,11 +238,12 @@ fn derive(direction: Direction, mut input: DeriveInput) -> syn::Result<Tokens> {
 
     let ctxt = Ctxt::new();
     let container = Container::from_ast(&ctxt, &input, Derive::from(direction), &private);
-    let Some(container) = container else {
+    let Some(mut container) = container else {
         // serde's parser reports an error whenever it returns none
         return Err(ctxt.check().unwrap_err());
     };
     let taba = Taba::from_ast(&ctxt, direction, &container);
+    taba.swap(&mut container.data);
     let expander = Expander::new(&ctxt, direction, &container, &taba);
     ctxt.check()?;
 
@@ -282,11 +284,24 @@ impl<'a> Taba<'a> {
         let mut fields = self.fields.iter();
         fields.find(|(original, _)| ptr::eq(*original, field.original)).map(|(_, ty)| ty)
     }
+
+    fn swap(&'a self, data: &mut Data<'a>) {
+        let fields: Vec<&mut Field> = match data {
+            Data::Struct(_, fields) => fields.iter_mut().collect(),
+            Data::Enum(variants) => {
+                variants.iter_mut().flat_map(|variant| &mut variant.fields).collect()
+            }
+        };
+
+        for field in fields {
+            if let Some(ty) = self.field(field) {
+                field.ty = ty;
+            }
+        }
+    }
 }
 
 /// The type `#[taba(...)]` names.
-///
-/// Only its JSON is the same.
 fn stand_in(ctxt: &Ctxt, direction: Direction, attrs: &[Attribute]) -> Option<syn::Type> {
     let mut stand_in = None;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("taba")) {
@@ -330,7 +345,6 @@ fn present<'a>(direction: Direction, data: &'a Data<'a>) -> Vec<&'a Field<'a>> {
 struct Expander<'a> {
     direction: Direction,
     container: &'a Container<'a>,
-    taba: &'a Taba<'a>,
     source: Source<'a>,
 
     /// The type parameters its TypeScript declaration takes, in order.
@@ -339,10 +353,7 @@ struct Expander<'a> {
 
 /// Where a type's JSON comes from.
 enum Source<'a> {
-    /// A type `#[taba(...)]` names, on the type or a transparent type's field.
-    StandIn(&'a syn::Type),
-
-    /// serde's `into`, `from` or `try_from` type, or a transparent type's field.
+    /// Another type's JSON.
     Through(&'a syn::Type),
 
     /// Its own fields or variants.
@@ -357,26 +368,20 @@ impl<'a> Expander<'a> {
         taba: &'a Taba<'a>,
     ) -> Self {
         let transparent = container.data.all_fields().find(|field| field.attrs.transparent());
-        let converted = direction.converted(&container.attrs);
-        let (source, described): (_, Vec<_>) = match (&taba.container, converted, transparent) {
-            (Some(ty), _, _) => (Source::StandIn(ty), Vec::new()),
-            (None, Some(ty), _) => (Source::Through(ty), Vec::new()),
-            (None, None, Some(field)) => match taba.field(field) {
-                Some(ty) => (Source::StandIn(ty), vec![field]),
-                None => (Source::Through(field.ty), vec![field]),
-            },
-            (None, None, None) => {
-                (Source::Own(&container.data), present(direction, &container.data))
-            }
+        let through = taba.container.as_ref().or(direction.converted(&container.attrs));
+        let (source, described): (_, Vec<_>) = match (through, transparent) {
+            (Some(ty), _) => (Source::Through(ty), Vec::new()),
+            (None, Some(field)) => (Source::Through(field.ty), vec![field]),
+            (None, None) => (Source::Own(&container.data), present(direction, &container.data)),
         };
 
         // the bare identifiers in the types the shape is built from
         let mut mentions = Mentions(Vec::new());
         match source {
-            Source::StandIn(ty) | Source::Through(ty) => mentions.visit_type(ty),
+            Source::Through(ty) => mentions.visit_type(ty),
             Source::Own(_) => {
                 for field in &described {
-                    mentions.visit_type(taba.field(field).unwrap_or(field.ty));
+                    mentions.visit_type(field.ty);
                 }
             }
         }
@@ -400,7 +405,7 @@ impl<'a> Expander<'a> {
             }
         }
 
-        let expander = Self { direction, container, taba, source, parameters };
+        let expander = Self { direction, container, source, parameters };
         expander.refuse(ctxt);
         expander
     }
@@ -603,7 +608,7 @@ impl<'a> Expander<'a> {
 
     fn shape(&self) -> Tokens {
         match self.source {
-            Source::StandIn(ty) | Source::Through(ty) => self.direction.shape(ty),
+            Source::Through(ty) => self.direction.shape(ty),
             Source::Own(Data::Enum(variants)) => self.variants(variants),
             Source::Own(Data::Struct(Style::Struct, fields)) => {
                 self.struct_object(self.struct_tag(), fields)
@@ -626,8 +631,8 @@ impl<'a> Expander<'a> {
     fn inner(&self) -> Option<&syn::Type> {
         match self.source {
             Source::Through(ty) => Some(ty),
-            Source::Own(Data::Struct(Style::Newtype, fields)) => Some(self.field_type(&fields[0])),
-            Source::StandIn(_) | Source::Own(_) => None,
+            Source::Own(Data::Struct(Style::Newtype, fields)) => Some(fields[0].ty),
+            Source::Own(_) => None,
         }
     }
 
@@ -665,7 +670,7 @@ impl<'a> Expander<'a> {
 
     /// The keys a flattened field adds, none when `skip_serializing_if` skips it.
     fn flattened(&self, field: &Field) -> Tokens {
-        let shape = self.field_shape(field);
+        let shape = self.direction.shape(field.ty);
         if self.direction.skips_if(&field.attrs) {
             return union([shape, quote!(_taba::Shape::Null)]);
         }
@@ -681,13 +686,13 @@ impl<'a> Expander<'a> {
         match style {
             Style::Struct => self.struct_object(None, fields),
             Style::Tuple => self.tuple(fields),
-            Style::Newtype => self.field_shape(&fields[0]),
+            Style::Newtype => self.direction.shape(fields[0].ty),
             Style::Unit => quote!(_taba::Shape::Null),
         }
     }
 
     fn tuple(&self, fields: &[Field]) -> Tokens {
-        let elements = self.present(fields).map(|field| self.field_shape(field));
+        let elements = self.present(fields).map(|field| self.direction.shape(field.ty));
         quote!(_taba::Shape::Tuple(&[#(#elements),*]))
     }
 
@@ -696,7 +701,7 @@ impl<'a> Expander<'a> {
         let optional = self.optional_key(field);
         let docs = docs(&field.original.attrs);
         let location = location(field.member.span());
-        let shape = self.field_shape(field);
+        let shape = self.direction.shape(field.ty);
         quote! {
             _taba::Property {
                 key: #key,
@@ -715,19 +720,11 @@ impl<'a> Expander<'a> {
         if skipped || defaulted {
             return quote!(true);
         }
-        if self.taba.field(field).is_some() {
+        // serde requires the key under `with` or `deserialize_with`, even for an `Option`
+        if self.direction.hides(&field.attrs) {
             return quote!(false);
         }
         self.direction.optional(field.ty).unwrap_or_else(|| quote!(false))
-    }
-
-    fn field_shape(&self, field: &Field) -> Tokens {
-        self.direction.shape(self.field_type(field))
-    }
-
-    /// The field's type, or the type `#[taba(...)]` names for it.
-    fn field_type<'f>(&'f self, field: &'f Field) -> &'f syn::Type {
-        self.taba.field(field).unwrap_or(field.ty)
     }
 
     fn variants(&self, variants: &[Variant]) -> Tokens {
@@ -766,7 +763,7 @@ impl<'a> Expander<'a> {
             Style::Unit => object([tag], quote!(_taba::Rest::Ignored)),
             Style::Struct => self.struct_object(Some(tag), &variant.fields),
             Style::Newtype => {
-                let inner = self.direction.tagged(self.field_type(&variant.fields[0]));
+                let inner = self.direction.tagged(variant.fields[0].ty);
                 object([tag], quote!(_taba::Rest::Parts(&[#inner])))
             }
             Style::Tuple => {
