@@ -350,7 +350,7 @@ pub(crate) fn cases() -> Cases {
         last_digger: Id { raw: 0, kind: PhantomData },
     };
     let mut cases = Cases::new();
-    cases.output(&Mine {
+    cases.output(&[Mine {
         ore: BTreeMap::from([("copper".to_owned(), 12)]),
         hauls: vec![(Generator::Drill, 1.5), (Generator::Furnace, f64::NAN)],
         for_sale: vec![shop::Generator { price: 40 }],
@@ -370,75 +370,89 @@ pub(crate) fn cases() -> Cases {
             })),
         }],
         last_digger: Id { raw: 1, kind: PhantomData },
-    });
-    cases.input::<Buy>(r#""drill""#);
-    cases.input::<Buy>(r#""shovel""#);
-    cases.input::<Buy>(r#"{"generator":"furnace","note":{"from":"the shop"}}"#);
-    cases.input::<Buy>(r#"{"generator":"furnace","extra":2,"note":null}"#);
-    cases.input::<Buy>(r#"{"generator":"furnace"}"#);
-    cases.input::<Buy>(r#"{"eta":3,"price":40,"next":{"eta":1,"price":60}}"#);
-    cases.input::<Buy>(r#"{"eta":3}"#);
+    }]);
+    cases.input::<Buy>(&[
+        r#""drill""#,
+        r#""shovel""#,
+        r#"{"generator":"furnace","note":{"from":"the shop"}}"#,
+        r#"{"generator":"furnace","extra":2,"note":null}"#,
+        r#"{"generator":"furnace"}"#,
+        r#"{"eta":3,"price":40,"next":{"eta":1,"price":60}}"#,
+        r#"{"eta":3}"#,
+    ]);
 
-    cases.output(&Cart { pulled_by: "mule".to_owned(), ore: ore([("copper", 3)]) });
-    cases.output(&Cart { pulled_by: "mule".to_owned(), ore: ore([("pulled_by", 7)]) });
-    cases.input::<Cart>(r#"{"pulled_by":"mule"}"#);
-    cases.input::<Cart>(r#"{"pulled_by":"mule","copper":"lots"}"#);
+    cases.output(&[
+        Cart { pulled_by: "mule".to_owned(), ore: ore([("copper", 3)]) },
+        Cart { pulled_by: "mule".to_owned(), ore: ore([("pulled_by", 7)]) },
+    ]);
+    cases.input::<Cart>(&[r#"{"pulled_by":"mule"}"#, r#"{"pulled_by":"mule","copper":"lots"}"#]);
 
     let notes = BTreeMap::from([("copper".to_owned(), "rich".to_owned())]);
-    cases.output(&Claim { owner: "ana".to_owned(), dug: ore([("copper", 1)]), notes });
-    cases.input::<Claim>(r#"{"owner":"ana"}"#);
-    cases.input::<Claim>(r#"{"owner":"ana","copper":1}"#);
+    cases.output(&[Claim { owner: "ana".to_owned(), dug: ore([("copper", 1)]), notes }]);
+    cases.input::<Claim>(&[r#"{"owner":"ana"}"#, r#"{"owner":"ana","copper":1}"#]);
 
     let wagon = Wagon { load: 2, ore: ore([("engine", 5)]) };
-    cases.output(&Train { engine: "steam".to_owned(), wagon });
-    cases.input::<Train>(r#"{"engine":"steam","load":2}"#);
-    cases.input::<Train>(r#"{"engine":"steam","load":2,"copper":"x"}"#);
+    cases.output(&[Train { engine: "steam".to_owned(), wagon }]);
+    cases.input::<Train>(&[
+        r#"{"engine":"steam","load":2}"#,
+        r#"{"engine":"steam","load":2,"copper":"x"}"#,
+    ]);
 
-    cases.output(&Stockpile { boost: Boost { rate: 1 }, ore: ore([("copper", 2)]) });
-    cases.input::<Stockpile>(r#"{"rate":1,"copper":2}"#);
-    cases.input::<Stockpile>(r#"{"copper":2}"#);
+    cases.output(&[Stockpile { boost: Boost { rate: 1 }, ore: ore([("copper", 2)]) }]);
+    cases.input::<Stockpile>(&[r#"{"rate":1,"copper":2}"#, r#"{"copper":2}"#]);
 
-    cases.output(&Hold { owner: "ana".to_owned(), ore: None });
-    cases.output(&Hold { owner: "ana".to_owned(), ore: Some(ore([("copper", 1)])) });
-    cases.input::<Hold>(r#"{"owner":"ana"}"#);
+    cases.output(&[
+        Hold { owner: "ana".to_owned(), ore: None },
+        Hold { owner: "ana".to_owned(), ore: Some(ore([("copper", 1)])) },
+    ]);
+    cases.input::<Hold>(&[r#"{"owner":"ana"}"#]);
 
     let notes = BTreeMap::from([("copper".to_owned(), json!("seen twice"))]);
-    cases.output(&Notebook { author: "ana".to_owned(), notes });
-    cases.input::<Notebook>(r#"{"author":"ana","copper":"seen","tin":[1]}"#);
-    cases.input::<Notebook>(r#"{"author":5}"#);
+    cases.output(&[Notebook { author: "ana".to_owned(), notes }]);
+    cases.input::<Notebook>(&[r#"{"author":"ana","copper":"seen","tin":[1]}"#, r#"{"author":5}"#]);
 
-    cases.output(&Forecast { tick: 1, calm: Calm, weather: Weather::Clear, boost: None });
     let storm = Weather::Storm { strength: 2 };
-    cases.output(&Forecast { tick: 1, calm: Calm, weather: storm, boost: Some(Boost { rate: 3 }) });
-    cases.input::<Forecast>(r#"{"tick":1,"Clear":null}"#);
-    cases.input::<Forecast>(r#"{"tick":1,"Storm":{"strength":2},"rate":3}"#);
-    cases.input::<Forecast>(r#"{"tick":1,"Clear":"Clear"}"#);
+    cases.output(&[
+        Forecast { tick: 1, calm: Calm, weather: Weather::Clear, boost: None },
+        Forecast { tick: 1, calm: Calm, weather: storm, boost: Some(Boost { rate: 3 }) },
+    ]);
+    cases.input::<Forecast>(&[
+        r#"{"tick":1,"Clear":null}"#,
+        r#"{"tick":1,"Storm":{"strength":2},"rate":3}"#,
+        r#"{"tick":1,"Clear":"Clear"}"#,
+    ]);
 
-    cases.output(&Parcel { weight: 1, contents: Calm });
-    cases.output(&Parcel { weight: 1, contents: Weather::Clear });
-    cases.output(&Parcel { weight: 1, contents: None::<Boost> });
-    cases.output(&Parcel { weight: 1, contents: Some(Boost { rate: 3 }) });
-    cases.input::<Parcel<Calm>>(r#"{"weight":1}"#);
-    cases.input::<Parcel<Weather>>(r#"{"weight":1,"Clear":null}"#);
-    cases.input::<Parcel<Option<Boost>>>(r#"{"weight":1}"#);
+    cases.output(&[Parcel { weight: 1, contents: Calm }]);
+    cases.output(&[Parcel { weight: 1, contents: Weather::Clear }]);
+    cases.output(&[
+        Parcel { weight: 1, contents: None::<Boost> },
+        Parcel { weight: 1, contents: Some(Boost { rate: 3 }) },
+    ]);
+    cases.input::<Parcel<Calm>>(&[r#"{"weight":1}"#]);
+    cases.input::<Parcel<Weather>>(&[r#"{"weight":1,"Clear":null}"#]);
+    cases.input::<Parcel<Option<Boost>>>(&[r#"{"weight":1}"#]);
 
-    cases.output(&Event::Bought(shop::Generator { price: 40 }));
-    cases.output(&Event::Sold(ore([("copper", 3)])));
-    cases.output(&Event::Sold(ore([("kind", 3)])));
-    cases.output(&Event::Calmed(Calm));
-    cases.output(&Event::Changed(Weather::Clear));
-    cases.input::<Event>(r#"{"kind":"Bought","price":40}"#);
-    cases.input::<Event>(r#"{"kind":"Bought"}"#);
-    cases.input::<Event>(r#"{"kind":"Sold"}"#);
-    cases.input::<Event>(r#"{"kind":"Calmed"}"#);
-    cases.input::<Event>(r#"{"kind":"Changed","Clear":null}"#);
-    cases.input::<Event>(r#"{"kind":"Boosted","rate":2}"#);
-    cases.input::<Event>(r#"{"kind":"Boosted"}"#);
-    cases.input::<Event>(r#"{"kind":"Faded"}"#);
-    cases.input::<Event>(r#"{"kind":"Stored"}"#);
+    cases.output(&[
+        Event::Bought(shop::Generator { price: 40 }),
+        Event::Sold(ore([("copper", 3)])),
+        Event::Sold(ore([("kind", 3)])),
+        Event::Calmed(Calm),
+        Event::Changed(Weather::Clear),
+    ]);
+    cases.input::<Event>(&[
+        r#"{"kind":"Bought","price":40}"#,
+        r#"{"kind":"Bought"}"#,
+        r#"{"kind":"Sold"}"#,
+        r#"{"kind":"Calmed"}"#,
+        r#"{"kind":"Changed","Clear":null}"#,
+        r#"{"kind":"Boosted","rate":2}"#,
+        r#"{"kind":"Boosted"}"#,
+        r#"{"kind":"Faded"}"#,
+        r#"{"kind":"Stored"}"#,
+    ]);
 
-    cases.output(&Lull {});
-    cases.input::<Lull>("5");
+    cases.output(&[Lull {}]);
+    cases.input::<Lull>(&["5"]);
     cases
 }
 
