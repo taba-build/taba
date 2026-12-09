@@ -1,7 +1,7 @@
 // What an app writes against the client generate writes, which tsc checks like the cases.
 // Each `// ^` says where go to definition takes the name above it, which `cargo xtask lint` checks.
-import { buy, ticks } from "./client/game/index.js";
-import { prices, sell } from "./client/game/shop/index.js";
+import { buy, ticks } from "./client/generate/game/index.js";
+import { prices, sell } from "./client/generate/game/shop/index.js";
 import type { generate } from "./client/index.js";
 
 export async function play(signal: AbortSignal): Promise<generate.game.Cart> {

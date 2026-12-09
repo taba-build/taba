@@ -1,13 +1,12 @@
 use std::{fmt, io, path::PathBuf};
 
-/// Failed to write a package's client.
+/// Failed to write a client.
 #[derive(Debug)]
 pub struct WriteError(Kind);
 
 #[derive(Debug)]
 enum Kind {
     Reserved { procedure: String, function: String },
-    Unpaired { crate_: &'static str, directory: PathBuf },
     Unmarked(PathBuf),
     Io { path: PathBuf, error: io::Error },
     Transform { path: PathBuf, error: io::Error },
@@ -21,10 +20,6 @@ impl WriteError {
 
     pub(super) fn reserved(procedure: String, function: String) -> Self {
         Self(Kind::Reserved { procedure, function })
-    }
-
-    pub(super) fn unpaired(crate_: &'static str, directory: impl Into<PathBuf>) -> Self {
-        Self(Kind::Unpaired { crate_, directory: directory.into() })
     }
 
     pub(super) fn unmarked(path: impl Into<PathBuf>) -> Self {
@@ -51,13 +46,6 @@ impl fmt::Display for WriteError {
                 write!(
                     f,
                     "failed client for `{procedure}`: `{function}` can't name a JavaScript function"
-                )
-            }
-            Kind::Unpaired { crate_, directory } => {
-                let directory = directory.display();
-                write!(
-                    f,
-                    "failed client for `{crate_}` in {directory}: crates and directories don't pair"
                 )
             }
             Kind::Unmarked(path) => {

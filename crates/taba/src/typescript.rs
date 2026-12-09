@@ -162,11 +162,6 @@ impl Named {
     pub fn path(&self) -> String {
         format!("{}::{}", self.module_path, self.name)
     }
-
-    /// The crate it's defined in.
-    pub fn crate_(&self) -> &'static str {
-        self.module_path.split_once("::").map_or(self.module_path, |(crate_, _)| crate_)
-    }
 }
 
 /// Which derive built a [`Named`].

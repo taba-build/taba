@@ -1,4 +1,4 @@
-//! A crate's TypeScript client, a function for each of its procedures beside the types they name.
+//! TypeScript clients, a function for each procedure beside the types they name.
 
 mod error;
 mod map;
@@ -63,7 +63,7 @@ enum File {
     Declarations { text: String, origins: Origins },
 }
 
-/// The TypeScript clients for an app's procedures, one package for each crate.
+/// The TypeScript clients for an app's procedures.
 #[derive(Default)]
 pub struct Build {
     lists: Vec<(Procedures, PathBuf)>,
@@ -87,8 +87,7 @@ impl Build {
 
     /// Gives each procedure's crate a package in `directory`.
     ///
-    /// taba replaces or deletes only the files it wrote in `directory`. Crates
-    /// and directories pair one to one.
+    /// taba replaces or deletes only the files it wrote in `directory`.
     pub fn package(mut self, procedures: Procedures, directory: impl Into<PathBuf>) -> Self {
         self.lists.push((procedures, directory.into()));
         self
@@ -106,34 +105,30 @@ impl Build {
         self
     }
 
-    /// Writes each package's client.
+    /// Writes each directory's client.
     ///
-    /// Each procedure goes in its own crate's package. Each `index.d.ts` gets an `index.d.ts.map`,
-    /// so an editor's go-to-definition lands on the Rust type.
+    /// Each `index.d.ts` gets an `index.d.ts.map`, so an editor's go-to-definition lands on the
+    /// Rust type.
     ///
     /// # Errors
     ///
-    /// The packages can't hold the procedures, or a file can't be written.
+    /// A procedure can't name a JavaScript function, or a file can't be written.
     pub fn write(mut self) -> Result<(), WriteError> {
         let root = workspace()?;
         let mut transform = self.transform.take();
-        let directories = self.lists.iter().map(|(_, directory)| directory.as_path());
-        let mut unpackaged: BTreeSet<_> = directories.collect();
-        for package in self.packages()?.values() {
-            unpackaged.remove(package.directory);
-            write(package.directory, package.finished(&root, &mut transform)?)?;
+        for client in self.clients()?.values() {
+            write(client.directory, client.finished(&root, &mut transform)?)?;
         }
-        for directory in unpackaged {
-            write(directory, Vec::new())?;
-        }
+
         Ok(())
     }
 
-    /// Each crate's package, holding its procedures from every list.
-    fn packages(&self) -> Result<BTreeMap<&'static str, Package<'_>>, WriteError> {
-        let mut packages = BTreeMap::new();
-        let mut crates = BTreeMap::new();
+    /// Each directory's client, holding the procedures from every list aimed at it.
+    fn clients(&self) -> Result<BTreeMap<&Path, Client<'_>>, WriteError> {
+        let mut clients = BTreeMap::new();
         for (procedures, directory) in &self.lists {
+            let client = Client { directory, procedures: BTreeMap::new() };
+            let client = clients.entry(directory.as_path()).or_insert(client);
             for declaration in procedures.__declarations() {
                 let named = (declaration.named)();
                 let function = function_name(named);
@@ -141,33 +136,27 @@ impl Build {
                 if is_reserved_keyword(&function) || matches!(&*function, "eval" | "arguments") {
                     return Err(WriteError::reserved(named.path(), function));
                 }
-                let crate_ = named.crate_();
-                let package = Package { directory, procedures: BTreeMap::new() };
-                let package = packages.entry(crate_).or_insert(package);
-                let owner = crates.entry(directory).or_insert(crate_);
-                if package.directory != directory || *owner != crate_ {
-                    return Err(WriteError::unpaired(crate_, directory));
-                }
-                let module = package.procedures.entry(named.module_path).or_default();
+                let module = client.procedures.entry(named.module_path).or_default();
                 module.insert(named.name, declaration);
             }
         }
-        Ok(packages)
+
+        Ok(clients)
     }
 }
 
-/// One crate's procedures, and the directory its client goes in.
-struct Package<'b> {
+/// One directory's client.
+struct Client<'b> {
     directory: &'b Path,
 
     /// By module path, then name.
     procedures: BTreeMap<&'static str, BTreeMap<&'static str, &'b procedure::Declaration>>,
 }
 
-impl Package<'_> {
+impl Client<'_> {
     /// The client's files, by path within its directory.
     ///
-    /// Every type goes in the root's `index.d.ts`, and each module with procedures gets an
+    /// Every type goes in the client's `index.d.ts`, and each module with procedures gets an
     /// `index.js` and `index.d.ts` of its own.
     fn files(&self) -> Vec<(PathBuf, File)> {
         let mut types = Declarations::new();
@@ -179,24 +168,16 @@ impl Package<'_> {
             types.add(value);
             types.add(procedure.error);
         }
-        let mut files = Vec::new();
-        let mut root = Vec::new();
+        let mut files = vec![(DECLARATIONS_FILE.into(), types_file(&types))];
         for (module_path, procedures) in &self.procedures {
             let procedures: Vec<_> = procedures.values().copied().collect();
-            let segments: Vec<_> = module_path.split("::").skip(1).collect();
+            let segments: Vec<_> = module_path.split("::").collect();
             let directory: PathBuf = segments.iter().collect();
             files.push((directory.join(SCRIPT_FILE), script(&procedures)));
-            if segments.is_empty() {
-                root = procedures;
-            } else {
-                let specifier = format!("{}{SCRIPT_FILE}", "../".repeat(segments.len()));
-                let declarations = declarations_file(None, &specifier, &procedures);
-                files.push((directory.join(DECLARATIONS_FILE), declarations));
-            }
+            let specifier = format!("{}{SCRIPT_FILE}", "../".repeat(segments.len()));
+            let functions = functions_file(&specifier, &procedures);
+            files.push((directory.join(DECLARATIONS_FILE), functions));
         }
-        let specifier = format!("./{SCRIPT_FILE}");
-        let declarations = declarations_file(Some(&types), &specifier, &root);
-        files.push((DECLARATIONS_FILE.into(), declarations));
         files
     }
 
@@ -273,24 +254,36 @@ fn takes_request(procedure: &procedure::Declaration) -> bool {
     !matches!((procedure.named)().shape, Shape::Null)
 }
 
-/// A module's `index.d.ts`, declaring `types` when it's the root and each of `procedures`.
-fn declarations_file(
-    types: Option<&Declarations>,
-    specifier: &str,
-    procedures: &[&procedure::Declaration],
-) -> File {
+/// The client's `index.d.ts`, declaring every type in `types`.
+fn types_file(types: &Declarations) -> File {
     let allocator = Allocator::default();
     let ast = AstBuilder::new(&allocator);
     let mut printer = Printer::new(&ast);
     let marker = printer.comments.line(MARKER);
-    let mut body = types.map(|types| types.modules(&mut printer)).unwrap_or_default();
-    body.extend(procedures.iter().map(|procedure| signature(&mut printer, procedure)));
-    let mut imports = vec![printer.import_types(marker, specifier)];
-    if !procedures.is_empty() {
-        let interfaces = procedures.iter().map(|procedure| options(procedure));
-        let names: BTreeSet<_> = iter::once(("Result", RESULT)).chain(interfaces).collect();
-        imports.push(import(&ast, SPAN, ImportOrExportKind::Type, names));
-    }
+    let body = types.modules(&mut printer);
+    let import = printer.import_types(marker, &format!("./{SCRIPT_FILE}"));
+    declarations_file(printer, [import], body)
+}
+
+/// A module's `index.d.ts`, declaring each of `procedures` against the types at `specifier`.
+fn functions_file(specifier: &str, procedures: &[&procedure::Declaration]) -> File {
+    let allocator = Allocator::default();
+    let ast = AstBuilder::new(&allocator);
+    let mut printer = Printer::new(&ast);
+    let marker = printer.comments.line(MARKER);
+    let body = procedures.iter().map(|procedure| signature(&mut printer, procedure)).collect();
+    let interfaces = procedures.iter().map(|procedure| options(procedure));
+    let names: BTreeSet<_> = iter::once(("Result", RESULT)).chain(interfaces).collect();
+    let types = printer.import_types(marker, specifier);
+    let rpc = import(&ast, SPAN, ImportOrExportKind::Type, names);
+    declarations_file(printer, [types, rpc], body)
+}
+
+fn declarations_file<'a>(
+    mut printer: Printer<'a>,
+    imports: impl IntoIterator<Item = Statement<'a>>,
+    body: Vec<Statement<'a>>,
+) -> File {
     printer.comments.end(&format!("//# sourceMappingURL={MAP_FILE}"));
     let origins = mem::take(&mut printer.origins);
     let text = Codegen::new().build(&printer.program(imports, body)).code;
