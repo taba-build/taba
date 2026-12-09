@@ -70,11 +70,19 @@ impl fmt::Display for Cases {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let allocator = Allocator::default();
         let ast = AstBuilder::new(&allocator);
-        let mut printer = Printer::new(&ast);
-        let cases = self.cases.iter().zip(1..);
-        let cases = cases.map(|(case, number)| case.statement(&mut printer, number)).collect();
+        let printer = Printer::new(&ast);
         let import = printer.import_self();
-        f.write_str(&Codegen::new().build(&printer.program([import], cases)).code)
+        f.write_str(&Codegen::new().build(&printer.program([import], Vec::new())).code)?;
+
+        // a program each, so a blank line goes between cases
+        for (case, number) in self.cases.iter().zip(1..) {
+            let mut printer = Printer::new(&ast);
+            let case = case.statement(&mut printer, number);
+            let code = Codegen::new().build(&printer.program([], vec![case])).code;
+            write!(f, "\n{code}")?;
+        }
+
+        Ok(())
     }
 }
 
