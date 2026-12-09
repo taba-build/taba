@@ -38,6 +38,7 @@ use taba_rolldown::oxc::{
 #[cfg(feature = "test")]
 pub(crate) mod cases;
 pub(crate) mod client;
+mod ts;
 
 /// Each declared path in a file, like `app.shop.Buy.Input`, and its [`Origin`].
 type Origins = BTreeMap<Vec<String>, Origin>;

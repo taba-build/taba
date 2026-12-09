@@ -57,7 +57,7 @@ impl std::error::Error for WriteError {}
 /// A reason [`Build::write`](super::Build::write) failed.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Refusal {
-    Reserved { procedure: String, function: &'static str },
+    Name { procedure: String, function: &'static str },
     Duplicate { procedures: BTreeSet<String>, function: &'static str },
     Unmarked(PathBuf),
     Casing { found: PathBuf, wanted: PathBuf },
@@ -67,7 +67,7 @@ pub(super) enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Reserved { procedure, function } => write!(
+            Self::Name { procedure, function } => write!(
                 f,
                 "`{procedure}`: `{function}` can't name a JavaScript function, so set its \
                  `Procedure::NAME`"

@@ -19,26 +19,26 @@ use taba::{
     Procedures,
 };
 use taba_rolldown::oxc::{
-    allocator::{Allocator, GetAllocator, Vec as ArenaVec},
+    allocator::{Allocator, Vec as ArenaVec},
     ast::{
         ast::{
-            Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, Declaration,
-            Expression, FormalParameter, FormalParameterKind, FormalParameters, FunctionType,
-            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Statement,
-            StringLiteral, TSImportTypeQualifier, TSType, TSTypeAnnotation, TSTypeName,
-            TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
-            VariableDeclarator,
+            BindingIdentifier, BindingPattern, Declaration, FormalParameter, FormalParameterKind,
+            FormalParameters, FunctionType, ImportDeclarationSpecifier, ImportOrExportKind,
+            ModuleExportName, Statement, StringLiteral, TSType, TSTypeAnnotation, TSTypeName,
+            TSTypeParameterInstantiation,
         },
         builder::AstBuilder,
     },
     codegen::{Codegen, Context, Gen},
     span::{SPAN, SourceType, Span},
-    syntax::keyword::is_reserved_keyword,
 };
 
 use self::error::Refusal;
 pub use self::error::WriteError;
-use super::{Comments, Declarations, Declaring, Origins, Printer};
+use super::{
+    Comments, Declarations, Declaring, Origins, Printer,
+    ts::{Ident, Ts},
+};
 
 /// The first line of every script and declarations file taba writes, so it only ever replaces or
 /// deletes its own.
@@ -52,6 +52,9 @@ const DECLARATIONS_FILE: &str = "index.d.ts";
 
 /// Each declarations file's map, from each declaration to its Rust type.
 const MAP_FILE: &str = "index.d.ts.map";
+
+/// The npm package each module's files import.
+const RPC: &str = "@taba-build/rpc";
 
 /// The name a declarations file imports `@taba-build/rpc`'s `Result` as.
 const RESULT: &str = "$Result";
@@ -141,13 +144,11 @@ impl Build {
         let mut clashes = BTreeMap::new();
         for declaration in self.procedures.iter().flat_map(Procedures::__declarations) {
             let named = (declaration.named)();
-            let function = declaration.function;
-
-            // every module runs in strict mode, which can't bind these either
-            if is_reserved_keyword(function) || matches!(function, "eval" | "arguments") {
-                refusals.insert(Refusal::Reserved { procedure: named.path(), function });
+            let Some(function) = Ident::new(declaration.function) else {
+                let function = declaration.function;
+                refusals.insert(Refusal::Name { procedure: named.path(), function });
                 continue;
-            }
+            };
 
             let module = modules.entry(named.module_path).or_default();
             let first = module.entry(function).or_insert(declaration);
@@ -158,7 +159,7 @@ impl Build {
             }
         }
         for ((_, function), procedures) in clashes {
-            refusals.insert(Refusal::Duplicate { procedures, function });
+            refusals.insert(Refusal::Duplicate { procedures, function: function.0 });
         }
 
         let mut types = Declarations::new();
@@ -172,13 +173,12 @@ impl Build {
         }
         let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types_file(&types))];
         for (module_path, procedures) in &modules {
-            let procedures: Vec<_> = procedures.values().copied().collect();
             let segments: Vec<_> = module_path.split("::").collect();
             let mut dir = self.dir.clone();
             dir.extend(&segments);
-            files.push((dir.join(SCRIPT_FILE), script(&procedures)));
+            files.push((dir.join(SCRIPT_FILE), script(procedures)));
             let specifier = format!("{}{SCRIPT_FILE}", "../".repeat(segments.len()));
-            let functions = functions_file(&specifier, &procedures);
+            let functions = functions_file(&specifier, procedures);
             files.push((dir.join(DECLARATIONS_FILE), functions));
         }
         files
@@ -260,13 +260,13 @@ fn types_file(types: &Declarations) -> File {
 }
 
 /// A module's `index.d.ts`, declaring each of `procedures` against the types at `specifier`.
-fn functions_file(specifier: &str, procedures: &[&procedure::Declaration]) -> File {
+fn functions_file(specifier: &str, procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
     let ast = AstBuilder::new(&allocator);
     let mut printer = Printer::new(&ast);
     let marker = printer.comments.line(MARKER);
-    let body = procedures.iter().map(|procedure| signature(&mut printer, procedure)).collect();
-    let interfaces = procedures.iter().map(|procedure| options(procedure));
+    let body = procedures.values().map(|procedure| signature(&mut printer, procedure)).collect();
+    let interfaces = procedures.values().map(|procedure| options(procedure));
     let names: BTreeSet<_> = iter::once(("Result", RESULT)).chain(interfaces).collect();
     let types = printer.import_types(marker, specifier);
     let rpc = import(&ast, SPAN, ImportOrExportKind::Type, names);
@@ -297,7 +297,7 @@ fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) 
 
     let request = takes_request(procedure).then(|| {
         let request = types.ts(&Shape::Reference(procedure.named, &[]));
-        parameter(ast, "request", Some(request), false)
+        parameter(ast, "request", request, false)
     });
     let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
     let value = reference(ast, RESULT, [types.ts(value), types.ts(procedure.error)]);
@@ -312,7 +312,7 @@ fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) 
     let (_, interface) = options(procedure);
     // `AsyncIteratorOptions` requires its signal
     let optional = matches!(procedure.reply, ReplyShape::Once(_));
-    let options = parameter(ast, "options", Some(reference(ast, interface, [])), optional);
+    let options = parameter(ast, "options", reference(ast, interface, []), optional);
     let parameters = ArenaVec::from_iter_in(request.into_iter().chain([options]), ast);
     let kind = FormalParameterKind::FormalParameter;
     let parameters = FormalParameters::boxed(SPAN, kind, parameters, None, ast);
@@ -337,73 +337,54 @@ fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) 
 }
 
 /// A module's `index.js`, a function calling each of `procedures` through `@taba-build/rpc`.
-fn script(procedures: &[&procedure::Declaration]) -> File {
+fn script(procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
     let ast = AstBuilder::new(&allocator);
+    let ts = Ts::new(&ast);
     let mut comments = Comments::default();
     let marker = comments.line(MARKER);
-    let sessions: BTreeSet<_> = procedures.iter().map(|procedure| session(procedure)).collect();
-    let import = import(&ast, marker, ImportOrExportKind::Value, sessions);
-    let callers: Vec<_> =
-        procedures.iter().map(|procedure| caller(&ast, &mut comments, procedure)).collect();
-    let program = comments.program(&ast, SourceType::mjs(), iter::once(import).chain(callers));
+    let sessions: BTreeSet<_> = procedures.values().map(|procedure| session(procedure)).collect();
+    let sessions = sessions.into_iter().map(|(imported, local)| ts.specifier(imported, local));
+    let mut body = vec![ts.import(marker, sessions, RPC)];
+    for (&function, procedure) in procedures {
+        body.push(caller(ts, &mut comments, function, procedure));
+    }
+    let program = comments.program(&ast, SourceType::mjs(), body);
     File::Script(Codegen::new().build(&program).code)
 }
 
 /// `export const buy = (request, options) => $call("game_types::shop::Buy", request, options);`
 fn caller<'a>(
-    ast: &AstBuilder<'a>,
+    ts: Ts<'a>,
     comments: &mut Comments,
+    function: Ident,
     procedure: &procedure::Declaration,
 ) -> Statement<'a> {
-    let named = (procedure.named)();
-    let function = procedure.function;
-    let span = comments.jsdoc(&[&format!("@type {{{}}}", declared(ast, function))]);
-    let wire = ast.allocator().alloc_str(&named.path());
-    let wire = Expression::new_string_literal(SPAN, wire, None, ast);
+    let span = comments.jsdoc(&[&format!("@type {{{}}}", declared(ts, function))]);
     let takes_request = takes_request(procedure);
-    let request = if takes_request {
-        Expression::new_identifier(SPAN, "request", ast)
-    } else {
-        Expression::new_null_literal(SPAN, ast)
-    };
-    let options = Expression::new_identifier(SPAN, "options", ast);
-    let arguments = [wire, request, options].map(Argument::from);
+    let request = Ident("request");
+    let options = Ident("options");
+    let sent = if takes_request { ts.name(request) } else { ts.null() };
+    let wire = ts.string(&(procedure.named)().path());
     let (_, local) = session(procedure);
-    let callee = Expression::new_identifier(SPAN, local, ast);
-    let call = Expression::new_call_expression(SPAN, callee, None, arguments, false, ast);
-    let request = takes_request.then(|| parameter(ast, "request", None, false));
-    let options = parameter(ast, "options", None, false);
-    let parameters = ArenaVec::from_iter_in(request.into_iter().chain([options]), ast);
-    let kind = FormalParameterKind::ArrowFormalParameters;
-    let parameters = FormalParameters::boxed(SPAN, kind, parameters, None, ast);
-    let body = ArrowFunctionBody::from(call);
-    let arrow =
-        Expression::new_arrow_function_expression(SPAN, false, None, parameters, None, body, ast);
-    let id = BindingPattern::new_binding_identifier(SPAN, function, ast);
-    let constant = VariableDeclarator::new(SPAN, id, None, Some(arrow), false, ast);
-    let kind = VariableDeclarationKind::Const;
-    let constant = Declaration::new_variable_declaration(SPAN, kind, [constant], false, ast);
-    Statement::new_export_declaration(span, constant, ast)
+    let call = ts.call(ts.name(local), [wire, sent, ts.name(options)]);
+    let parameters = takes_request.then_some(request).into_iter().chain([options]);
+    ts.export(span, ts.constant(function, ts.arrow(parameters, call)))
 }
 
 /// `typeof import("./index.js").buy`, which TypeScript reads from the declarations file beside it.
-fn declared<'a>(ast: &AstBuilder<'a>, function: &'a str) -> String {
-    let specifier = ast.allocator().alloc_str(&format!("./{SCRIPT_FILE}"));
-    let source = StringLiteral::new(SPAN, specifier, None, ast);
-    let function = TSImportTypeQualifier::new_identifier(SPAN, function, ast);
-    let import =
-        TSTypeQueryExprName::new_ts_import_type(SPAN, source, None, Some(function), None, ast);
+fn declared(ts: Ts<'_>, function: Ident) -> String {
     let mut codegen = Codegen::new();
-    TSType::new_ts_type_query(SPAN, import, None, ast).print(&mut codegen, Context::default());
+    let declared = ts.typeof_import(&format!("./{SCRIPT_FILE}"), function);
+    declared.print(&mut codegen, Context::default());
     codegen.into_source_text()
 }
 
 /// The `@taba-build/rpc` function that sends a procedure, and its name in a script.
-fn session(procedure: &procedure::Declaration) -> (&'static str, &'static str) {
+fn session(procedure: &procedure::Declaration) -> (Ident, Ident) {
     match procedure.reply {
-        ReplyShape::Once(_) => ("call", "$call"),
-        ReplyShape::AsyncIter(_) => ("asyncIterator", "$asyncIterator"),
+        ReplyShape::Once(_) => (Ident("call"), Ident("$call")),
+        ReplyShape::AsyncIter(_) => (Ident("asyncIterator"), Ident("$asyncIterator")),
     }
 }
 
@@ -429,7 +410,7 @@ fn import<'a>(
         ImportDeclarationSpecifier::new_import_specifier(SPAN, imported, local, value, ast)
     });
     let specifiers = ArenaVec::from_iter_in(specifiers, ast);
-    let source = StringLiteral::new(SPAN, "@taba-build/rpc", None, ast);
+    let source = StringLiteral::new(SPAN, RPC, None, ast);
     Statement::new_import_declaration(span, Some(specifiers), source, None, None, kind, ast)
 }
 
@@ -437,11 +418,11 @@ fn import<'a>(
 fn parameter<'a>(
     ast: &AstBuilder<'a>,
     name: &'a str,
-    ty: Option<TSType<'a>>,
+    ty: TSType<'a>,
     optional: bool,
 ) -> FormalParameter<'a> {
     let pattern = BindingPattern::new_binding_identifier(SPAN, name, ast);
-    let annotation = ty.map(|ty| TSTypeAnnotation::boxed(SPAN, ty, ast));
+    let annotation = Some(TSTypeAnnotation::boxed(SPAN, ty, ast));
     FormalParameter::new(SPAN, [], pattern, annotation, None, optional, None, false, false, ast)
 }
 
