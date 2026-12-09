@@ -51,6 +51,11 @@ pub trait Procedure: Request {
 
     /// What TypeScript gets on error.
     type Error;
+
+    /// Its TypeScript function's name.
+    ///
+    /// Defaults to its type's name in camelCase.
+    const NAME: &'static str = Self::__NAME;
 }
 
 /// How a procedure replies with its [`Output`](Procedure::Output).
@@ -102,6 +107,9 @@ pub struct Declaration {
     /// Its request type's `Named`.
     pub named: fn() -> &'static Named,
 
+    /// Its [`Procedure::NAME`].
+    pub function: &'static str,
+
     /// What it replies with.
     pub reply: &'static ReplyShape,
 
@@ -123,7 +131,7 @@ impl Procedures {
     {
         let reply = const { &<<P::Output as IntoReply>::Reply as Reply>::SHAPE };
         let error = const { &<P::Error as Output>::__SHAPE };
-        self.declarations.push(Declaration { named: P::named, reply, error });
+        self.declarations.push(Declaration { named: P::named, function: P::NAME, reply, error });
         self
     }
 

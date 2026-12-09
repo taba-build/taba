@@ -4363,6 +4363,7 @@ dependencies = [
 name = "taba-derive"
 version = "0.0.2"
 dependencies = [
+ "heck 0.5.0",
  "proc-macro2",
  "quote",
  "serde_derive_internals 0.30.0",

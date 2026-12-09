@@ -160,6 +160,16 @@ impl Procedure for Ticks {
     type Error = Never;
 }
 
+/// Saves the game as text.
+#[derive(Deserialize, Input)]
+struct Export;
+
+impl Procedure for Export {
+    type Output = String;
+    type Error = Never;
+    const NAME: &str = "exportSave";
+}
+
 /// A cart of ore, by kind.
 #[derive(Serialize, Deserialize, Output, Input)]
 struct Cart {
@@ -293,6 +303,7 @@ fn procedures() -> Procedures {
     Procedures::new()
         .declare::<Buy>()
         .declare::<Ticks>()
+        .declare::<Export>()
         .declare::<shop::Sell>()
         .declare::<shop::Prices>()
 }

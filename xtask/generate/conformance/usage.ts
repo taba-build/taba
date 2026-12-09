@@ -1,6 +1,6 @@
 // What an app writes against the client generate writes, which tsc checks like the cases.
 // Each `// ^` says where go to definition takes the name above it, which `cargo xtask lint` checks.
-import { buy, ticks } from "./client/generate/game/index.js";
+import { buy, exportSave, ticks } from "./client/generate/game/index.js";
 import { prices, sell } from "./client/generate/game/shop/index.js";
 import type { generate } from "./client/index.js";
 
@@ -31,6 +31,9 @@ export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   //                             ^ ../src/game.rs enum [Buy]
   const { value: cart } = await buy(order);
   //                            ^ ../src/game.rs enum [Buy]
+  const { value: save } = await exportSave();
+  //                            ^ ../src/game.rs struct [Export]
+  console.log(save);
   return cart;
 }
 

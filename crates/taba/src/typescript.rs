@@ -215,6 +215,10 @@ pub trait Input {
     note = "to call one instantiation of a generic type, wrap it in a struct of its own"
 )]
 pub trait Request {
+    /// Its default [`Procedure::NAME`](crate::Procedure::NAME).
+    #[doc(hidden)]
+    const __NAME: &'static str;
+
     /// Its declaration.
     fn named() -> &'static Named;
 }

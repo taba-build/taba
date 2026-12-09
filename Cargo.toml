@@ -12,6 +12,7 @@ taba-rolldown = { version = "=0.0.2", path = "crates/taba-rolldown" }
 
 # dependencies
 futures-util = { version = "0.3.34", default-features = false }
+heck = { version = "0.5.0", default-features = false }
 insta = { version = "1.49.0", default-features = false }
 proc-macro2 = { version = "1.0.107", default-features = false }
 quote = { version = "1.0.47", default-features = false }

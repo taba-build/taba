@@ -2,5 +2,7 @@
 import { asyncIterator as $asyncIterator, call as $call } from "@taba-build/rpc";
 /** @type {typeof import("./index.js").buy} */
 export const buy = (request, options) => $call("generate::game::Buy", request, options);
+/** @type {typeof import("./index.js").exportSave} */
+export const exportSave = (options) => $call("generate::game::Export", null, options);
 /** @type {typeof import("./index.js").ticks} */
 export const ticks = (options) => $asyncIterator("generate::game::Ticks", null, options);

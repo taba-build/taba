@@ -10,6 +10,8 @@ export declare function buy(
   request: $.generate.game.Buy.Input,
   options?: $CallOptions,
 ): Promise<$Result<$.generate.game.Cart, never>>;
+/** Saves the game as text. */
+export declare function exportSave(options?: $CallOptions): Promise<$Result<string, never>>;
 /** The mine after each tick. */
 export declare function ticks(
   options: $AsyncIteratorOptions,

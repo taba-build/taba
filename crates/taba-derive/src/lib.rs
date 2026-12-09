@@ -63,6 +63,7 @@
 
 use std::ptr;
 
+use heck::ToLowerCamelCase;
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{ToTokens, quote, quote_spanned};
@@ -579,10 +580,13 @@ impl<'a> Expander<'a> {
     fn request(&self, named: &Tokens) -> Option<Tokens> {
         let (Direction::Input, []) = (self.direction, &*self.parameters) else { return None };
         let ident = &self.container.ident;
+        let name = ident.unraw().to_string().to_lower_camel_case();
         let (impl_generics, ty_generics, where_clause) = self.container.generics.split_for_impl();
         Some(quote! {
             #[diagnostic::do_not_recommend]
             impl #impl_generics _taba::Request for #ident #ty_generics #where_clause {
+                const __NAME: &'static str = #name;
+
                 fn named() -> &'static _taba::Named {
                     #named()
                 }

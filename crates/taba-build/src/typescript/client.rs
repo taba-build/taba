@@ -14,7 +14,7 @@ use sugar_path::SugarPath;
 use taba::{
     __private::{
         procedure::{self, ReplyShape},
-        typescript::{Named, Shape},
+        typescript::Shape,
     },
     Procedures,
 };
@@ -132,13 +132,18 @@ impl Build {
             let client = clients.entry(directory.as_path()).or_insert(client);
             for declaration in procedures.__declarations() {
                 let named = (declaration.named)();
-                let function = function_name(named);
+                let function = declaration.function;
                 // every module runs in strict mode, which can't bind these either
-                if is_reserved_keyword(&function) || matches!(&*function, "eval" | "arguments") {
+                if is_reserved_keyword(function) || matches!(function, "eval" | "arguments") {
                     return Err(WriteError::reserved(named.path(), function));
                 }
+
                 let module = client.procedures.entry(named.module_path).or_default();
-                module.insert(named.name, declaration);
+                let first = module.entry(function).or_insert(declaration);
+                let first = (first.named)();
+                if first.name != named.name {
+                    return Err(WriteError::duplicate([first.path(), named.path()], function));
+                }
             }
         }
 
@@ -150,7 +155,7 @@ impl Build {
 struct Client<'b> {
     directory: &'b Path,
 
-    /// By module path, then name.
+    /// By module path, then function name.
     procedures: BTreeMap<&'static str, BTreeMap<&'static str, &'b procedure::Declaration>>,
 }
 
@@ -243,13 +248,6 @@ fn source(root: &Path, directory: &Path, file: &str) -> String {
     root.join(file).relative(directory).to_slash_lossy().into_owned()
 }
 
-/// The request's name, in camelCase.
-fn function_name(named: &Named) -> String {
-    let mut chars = named.name.chars();
-    let first = chars.next().map(|first| first.to_ascii_lowercase());
-    first.into_iter().chain(chars).collect()
-}
-
 /// Whether a procedure's function takes its request, left out when it's always `null`.
 fn takes_request(procedure: &procedure::Declaration) -> bool {
     !matches!((procedure.named)().shape, Shape::Null)
@@ -296,7 +294,7 @@ fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) 
     let ast = printer.ast;
     let named = (procedure.named)();
     let span = printer.comments.jsdoc(named.docs);
-    let function = ast.allocator().alloc_str(&function_name(named));
+    let function = procedure.function;
     printer.origin(&[function], named, Vec::new());
 
     // only a type's own declaration holds parameters or parts, so any `named` prints these
@@ -364,7 +362,7 @@ fn caller<'a>(
     procedure: &procedure::Declaration,
 ) -> Statement<'a> {
     let named = (procedure.named)();
-    let function = ast.allocator().alloc_str(&function_name(named));
+    let function = procedure.function;
     let span = comments.jsdoc(&[&format!("@type {{{}}}", declared(ast, function))]);
     let wire = ast.allocator().alloc_str(&named.path());
     let wire = Expression::new_string_literal(SPAN, wire, None, ast);

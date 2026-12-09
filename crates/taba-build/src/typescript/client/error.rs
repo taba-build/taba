@@ -6,7 +6,8 @@ pub struct WriteError(Kind);
 
 #[derive(Debug)]
 enum Kind {
-    Reserved { procedure: String, function: String },
+    Reserved { procedure: String, function: &'static str },
+    Duplicate { procedures: [String; 2], function: &'static str },
     Unmarked(PathBuf),
     Io { path: PathBuf, error: io::Error },
     Transform { path: PathBuf, error: io::Error },
@@ -18,8 +19,12 @@ impl WriteError {
         |error| Self::io(path, error)
     }
 
-    pub(super) fn reserved(procedure: String, function: String) -> Self {
+    pub(super) fn reserved(procedure: String, function: &'static str) -> Self {
         Self(Kind::Reserved { procedure, function })
+    }
+
+    pub(super) fn duplicate(procedures: [String; 2], function: &'static str) -> Self {
+        Self(Kind::Duplicate { procedures, function })
     }
 
     pub(super) fn unmarked(path: impl Into<PathBuf>) -> Self {
@@ -45,7 +50,15 @@ impl fmt::Display for WriteError {
             Kind::Reserved { procedure, function } => {
                 write!(
                     f,
-                    "failed client for `{procedure}`: `{function}` can't name a JavaScript function"
+                    "failed client for `{procedure}`: `{function}` can't name a JavaScript \
+                     function, so set its `Procedure::NAME`"
+                )
+            }
+            Kind::Duplicate { procedures: [first, second], function } => {
+                write!(
+                    f,
+                    "failed client for `{first}` and `{second}`: both would export as \
+                     `{function}`, so set `Procedure::NAME` on one"
                 )
             }
             Kind::Unmarked(path) => {
