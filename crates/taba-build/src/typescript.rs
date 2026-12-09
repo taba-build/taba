@@ -11,7 +11,7 @@ use std::{
 };
 
 use taba::{
-    __private::typescript::{Direction, Named, Object, Optionality, Property, Rest, Shape},
+    __private::typescript::{Direction, Named, Object, Rest, Shape},
     Input, Output,
 };
 use taba_rolldown::oxc::{
@@ -19,12 +19,10 @@ use taba_rolldown::oxc::{
     ast::{
         Comment, CommentContent, CommentKind, CommentPosition,
         ast::{
-            BindingIdentifier, CommentNewlines, Declaration, ExportSpecifier, IdentifierName,
-            IdentifierReference, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
-            Program, PropertyKey, Statement, StringLiteral, TSIndexSignatureName, TSLiteral,
-            TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSSignature, TSTupleElement,
-            TSType, TSTypeAnnotation, TSTypeName, TSTypeParameter, TSTypeParameterDeclaration,
-            TSTypeParameterInstantiation,
+            BindingIdentifier, CommentNewlines, Declaration, ExportSpecifier, IdentifierReference,
+            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Program, Statement,
+            StringLiteral, TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType,
+            TSTypeParameter, TSTypeParameterDeclaration,
         },
         builder::AstBuilder,
     },
@@ -32,8 +30,9 @@ use taba_rolldown::oxc::{
     codegen::Codegen,
     parser::Parser,
     span::{SPAN, SourceType, Span},
-    syntax::identifier::is_identifier_name_patched,
 };
+
+use self::ts::{Ident, Ts};
 
 #[cfg(feature = "test")]
 pub(crate) mod cases;
@@ -55,13 +54,13 @@ struct Origin {
 const INPUT: &str = "Input";
 
 /// The prelude alias for an input object with [parts](Rest::Parts).
-const INPUT_WITH_PARTS: &str = "$InputWithParts";
+const INPUT_WITH_PARTS: Ident = Ident("$InputWithParts");
 
 /// The prelude alias for an output object with [parts](Rest::Parts).
-const OUTPUT_WITH_PARTS: &str = "$OutputWithParts";
+const OUTPUT_WITH_PARTS: Ident = Ident("$OutputWithParts");
 
 /// The namespace a file imports the declared types as, like `$.app.Foo`.
-const TYPES: &str = "$";
+const TYPES: Ident = Ident("$");
 
 /// A TypeScript module declaring Rust types.
 ///
@@ -184,13 +183,13 @@ impl fmt::Display for Declarations {
 /// The aliases in `used`, and every alias they need, from `prelude.d.ts`.
 ///
 /// A linter flags a private alias that a `.ts` file never uses.
-fn prelude<'a>(allocator: &'a Allocator, used: &BTreeSet<&'static str>) -> Vec<Statement<'a>> {
+fn prelude<'a>(allocator: &'a Allocator, used: &BTreeSet<Ident>) -> Vec<Statement<'a>> {
     let source = include_str!("prelude.d.ts");
     let mut program = Parser::new(allocator, source, SourceType::d_ts()).parse().program;
     SpanZeroer.visit_program(&mut program);
     let aliases = program.body;
     let mut prelude = Prelude { aliases: &aliases, reached: BTreeSet::new() };
-    for &name in used {
+    for &Ident(name) in used {
         prelude.reach(name);
     }
     let reached = prelude.reached;
@@ -358,11 +357,12 @@ fn escaped(text: &str) -> impl fmt::Display {
 /// A declarations file as it's built, and what every declaration in it shares.
 struct Printer<'a> {
     ast: &'a AstBuilder<'a>,
+    ts: Ts<'a>,
     comments: Comments,
     origins: Origins,
 
     /// The prelude aliases its objects with [parts](Rest::Parts) go through.
-    prelude: BTreeSet<&'static str>,
+    prelude: BTreeSet<Ident>,
 
     /// The namespaces at its top, which its export list names.
     exports: BTreeSet<&'static str>,
@@ -372,6 +372,7 @@ impl<'a> Printer<'a> {
     fn new(ast: &'a AstBuilder<'a>) -> Self {
         Self {
             ast,
+            ts: Ts::new(ast),
             comments: Comments::default(),
             origins: Origins::new(),
             prelude: BTreeSet::new(),
@@ -402,7 +403,7 @@ impl<'a> Printer<'a> {
     fn import_types(&self, specifier: &str) -> Statement<'a> {
         let ast = self.ast;
         let specifier = ast.allocator().alloc_str(specifier);
-        let local = BindingIdentifier::new(SPAN, TYPES, ast);
+        let local = BindingIdentifier::new(SPAN, TYPES.0, ast);
         let namespace =
             ImportDeclarationSpecifier::new_import_namespace_specifier(SPAN, local, ast);
         Statement::new_import_declaration(
@@ -445,7 +446,7 @@ impl<'a> Printer<'a> {
         let ast = self.ast;
         let span = self.comments.jsdoc(named.docs);
         let mut declaring = Declaring::new(self, named);
-        let shape = declaring.ts(&named.shape);
+        let shape = declaring.ty(&named.shape);
         let keys = declaring.keys;
         self.origin(&[path, &[name]].concat(), named, keys);
         let parameters = (!named.parameters.is_empty()).then(|| {
@@ -507,136 +508,74 @@ impl<'p, 'a> Declaring<'p, 'a> {
         Self { file, named, keys: Vec::new() }
     }
 
-    fn ts(&mut self, shape: &Shape) -> TSType<'a> {
-        let ast = self.file.ast;
+    fn ty(&mut self, shape: &Shape) -> TSType<'a> {
+        let ts = self.file.ts;
         match shape {
-            Shape::Boolean => TSType::new_ts_boolean_keyword(SPAN, ast),
-            Shape::Number => TSType::new_ts_number_keyword(SPAN, ast),
-            Shape::String => TSType::new_ts_string_keyword(SPAN, ast),
-            Shape::Null => TSType::new_ts_null_keyword(SPAN, ast),
-            Shape::Never => TSType::new_ts_never_keyword(SPAN, ast),
-            Shape::Literal(text) => {
-                let literal = TSLiteral::new_string_literal(SPAN, *text, None, ast);
-                TSType::new_ts_literal_type(SPAN, literal, ast)
+            Shape::Boolean => ts.boolean(),
+            Shape::Number => ts.number(),
+            Shape::String => ts.string(),
+            Shape::Null => ts.null(),
+            Shape::Never => ts.never(),
+            Shape::Literal(text) => ts.literal(text),
+            Shape::Array(item) => ts.array(self.ty(item)),
+            Shape::Tuple(items) => ts.tuple(items.iter().map(|item| self.ty(item))),
+            Shape::Record(value) => {
+                ts.type_literal([ts.index_signature(Ident("key"), ts.string(), self.ty(value))])
             }
-            Shape::Array(item) => {
-                let item = self.ts(item);
-                TSType::new_ts_array_type(SPAN, item, ast)
-            }
-            Shape::Tuple(items) => self.tuple(items),
-            Shape::Record(value) => self.record(value),
             Shape::Object(object) => self.object(object),
             Shape::Union(members) => self.union(members),
-            Shape::Parameter(index) => {
-                let parameter = self.named.parameters[*index];
-                let name = TSTypeName::new_identifier_reference(SPAN, parameter, ast);
-                TSType::new_ts_type_reference(SPAN, name, None, ast)
-            }
+            Shape::Parameter(index) => ts.reference(Ident(self.named.parameters[*index]), []),
             Shape::Reference(named, arguments) => self.reference(named(), arguments),
         }
     }
 
-    /// `{ [key: string]: ... }`
-    fn record(&mut self, value: &Shape) -> TSType<'a> {
-        let ast = self.file.ast;
-        let string = TSType::new_ts_string_keyword(SPAN, ast);
-        let string = TSTypeAnnotation::boxed(SPAN, string, ast);
-        let key = TSIndexSignatureName::new(SPAN, "key", string, ast);
-        let value = TSTypeAnnotation::boxed(SPAN, self.ts(value), ast);
-        let index = TSSignature::new_ts_index_signature(SPAN, key, value, false, false, ast);
-        TSType::new_ts_type_literal(SPAN, [index], ast)
-    }
-
     /// `{ ... }`, or `$OutputWithParts<{ ... }, [...]>` with [parts](Rest::Parts).
     fn object(&mut self, object: &Object) -> TSType<'a> {
-        let ast = self.file.ast;
-        let mut members = ArenaVec::new_in(ast);
-        for property in object.properties {
-            let span = self.file.comments.jsdoc(property.docs);
-            let key = self.key(property);
-            let shape = self.ts(&property.shape);
-            members.push(TSSignature::new_ts_property_signature(
-                span,
-                false,
-                property.optionality == Optionality::Optional,
-                false,
-                key,
-                Some(TSTypeAnnotation::boxed(SPAN, shape, ast)),
-                ast,
-            ));
-        }
+        let ts = self.file.ts;
+        let properties = object.properties.iter().map(|property| {
+            let docs = self.file.comments.jsdoc(property.docs);
+            self.keys.push(property.location);
+            ts.property(docs, property.key, property.optionality, self.ty(&property.shape))
+        });
 
         // an empty type literal is `{}`, which takes any value but `null` and `undefined`
-        let declared = match members.is_empty() {
-            true => TSType::new_ts_object_keyword(SPAN, ast),
-            false => TSType::new_ts_type_literal(SPAN, members, ast),
+        let declared = match object.properties.is_empty() {
+            true => ts.object(),
+            false => ts.type_literal(properties),
         };
 
         let Rest::Parts(parts) = object.rest else {
             return declared;
         };
-        let parts = self.tuple(parts);
+        let parts = ts.tuple(parts.iter().map(|part| self.ty(part)));
         let merge = match self.named.direction {
             Direction::Input => INPUT_WITH_PARTS,
             Direction::Output => OUTPUT_WITH_PARTS,
         };
         self.file.prelude.insert(merge);
-        let name = TSTypeName::new_identifier_reference(SPAN, merge, ast);
-        let arguments = ArenaVec::from_array_in([declared, parts], ast);
-        let arguments = TSTypeParameterInstantiation::boxed(SPAN, arguments, ast);
-        TSType::new_ts_type_reference(SPAN, name, Some(arguments), ast)
-    }
-
-    fn tuple(&mut self, items: &[Shape]) -> TSType<'a> {
-        let ast = self.file.ast;
-        let items = items.iter().map(|item| TSTupleElement::from(self.ts(item)));
-        TSType::new_ts_tuple_type(SPAN, ArenaVec::from_iter_in(items, ast), ast)
+        ts.reference(merge, [declared, parts])
     }
 
     fn union(&mut self, members: &[Shape]) -> TSType<'a> {
-        let ast = self.file.ast;
+        let ts = self.file.ts;
         let mut members = flat(members);
+
         // so `A | $OutputWithParts<{ kind: "B" }, [never]>` prints as `A`
         members.retain(|member| !is_never(member));
+
         // so `Option<Option<T>>` prints as `T | null`
         members.dedup_by(|a, b| matches!((a, b), (Shape::Null, Shape::Null)));
-        let members = members.into_iter().map(|member| self.ts(member));
-        let mut members = ArenaVec::from_iter_in(members, ast);
-        match members.len() {
-            0 => TSType::new_ts_never_keyword(SPAN, ast),
-            1 => members.remove(0),
-            _ => TSType::new_ts_union_type(SPAN, members, ast),
-        }
+
+        ts.union(members.into_iter().map(|member| self.ty(member)))
     }
 
     /// `$.app.foo.Bar`, then `.Input` for an input, then its arguments.
     fn reference(&mut self, referenced: &Named, arguments: &[Shape]) -> TSType<'a> {
-        let ast = self.file.ast;
+        let ts = self.file.ts;
         let input = (referenced.direction == Direction::Input).then_some(INPUT);
         let segments = referenced.module_path.split("::");
         let path = segments.chain(iter::once(referenced.name)).chain(input);
-        let root = TSTypeName::new_identifier_reference(SPAN, TYPES, ast);
-        let name = path.fold(root, |left, segment| {
-            let right = IdentifierName::new(SPAN, segment, ast);
-            TSTypeName::new_qualified_name(SPAN, left, right, ast)
-        });
-        let arguments = (!arguments.is_empty()).then(|| {
-            let arguments = arguments.iter().map(|argument| self.ts(argument));
-            let arguments = ArenaVec::from_iter_in(arguments, ast);
-            TSTypeParameterInstantiation::boxed(SPAN, arguments, ast)
-        });
-        TSType::new_ts_type_reference(SPAN, name, arguments, ast)
-    }
-
-    /// `property`'s key, recorded with where it is in the Rust source.
-    fn key(&mut self, property: &Property) -> PropertyKey<'a> {
-        self.keys.push(property.location);
-        let ast = self.file.ast;
-        if is_identifier_name_patched(property.key) {
-            PropertyKey::new_static_identifier(SPAN, property.key, ast)
-        } else {
-            PropertyKey::new_string_literal(SPAN, property.key, None, ast)
-        }
+        ts.qualified(TYPES, path, arguments.iter().map(|argument| self.ty(argument)))
     }
 }
 

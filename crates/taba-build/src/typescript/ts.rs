@@ -7,8 +7,9 @@ use taba_rolldown::oxc::{
         ast::{
             Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, Declaration,
             Expression, FormalParameter, FormalParameterKind, FormalParameters, FunctionType,
-            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Statement,
-            StringLiteral, TSImportTypeQualifier, TSType, TSTypeAnnotation, TSTypeName,
+            IdentifierName, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
+            PropertyKey, Statement, StringLiteral, TSImportTypeQualifier, TSIndexSignatureName,
+            TSLiteral, TSSignature, TSTupleElement, TSType, TSTypeAnnotation, TSTypeName,
             TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
             VariableDeclarator,
         },
@@ -20,7 +21,7 @@ use taba_rolldown::oxc::{
 
 /// A name JavaScript can bind or read.
 ///
-/// A name from the app goes through [`new`](Self::new), and taba's own are literals.
+/// A name taba can refuse goes through [`new`](Self::new), and tsc checks the rest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Ident(pub(super) &'static str);
 
@@ -167,12 +168,12 @@ impl<'a> Ts<'a> {
     }
 
     /// `"text"`
-    pub(super) fn string(self, text: &str) -> Expression<'a> {
+    pub(super) fn string_literal(self, text: &str) -> Expression<'a> {
         Expression::new_string_literal(SPAN, self.text(text), None, self.ast)
     }
 
     /// `null`
-    pub(super) fn null(self) -> Expression<'a> {
+    pub(super) fn null_literal(self) -> Expression<'a> {
         Expression::new_null_literal(SPAN, self.ast)
     }
 
@@ -182,11 +183,55 @@ impl<'a> Ts<'a> {
         name: Ident,
         arguments: impl IntoIterator<Item = TSType<'a>>,
     ) -> TSType<'a> {
-        let name = TSTypeName::new_identifier_reference(SPAN, name.0, self.ast);
+        self.qualified(name, [], arguments)
+    }
+
+    /// `root.members<arguments>`
+    pub(super) fn qualified<'s>(
+        self,
+        root: Ident,
+        members: impl IntoIterator<Item = &'s str>,
+        arguments: impl IntoIterator<Item = TSType<'a>>,
+    ) -> TSType<'a> {
+        let root = TSTypeName::new_identifier_reference(SPAN, root.0, self.ast);
+        let name = members.into_iter().fold(root, |left, member| {
+            let right = IdentifierName::new(SPAN, self.text(member), self.ast);
+            TSTypeName::new_qualified_name(SPAN, left, right, self.ast)
+        });
         let arguments = ArenaVec::from_iter_in(arguments, self.ast);
         let arguments = (!arguments.is_empty())
             .then(|| TSTypeParameterInstantiation::boxed(SPAN, arguments, self.ast));
         TSType::new_ts_type_reference(SPAN, name, arguments, self.ast)
+    }
+
+    /// `boolean`
+    pub(super) fn boolean(self) -> TSType<'a> {
+        TSType::new_ts_boolean_keyword(SPAN, self.ast)
+    }
+
+    /// `number`
+    pub(super) fn number(self) -> TSType<'a> {
+        TSType::new_ts_number_keyword(SPAN, self.ast)
+    }
+
+    /// `string`
+    pub(super) fn string(self) -> TSType<'a> {
+        TSType::new_ts_string_keyword(SPAN, self.ast)
+    }
+
+    /// `null`
+    pub(super) fn null(self) -> TSType<'a> {
+        TSType::new_ts_null_keyword(SPAN, self.ast)
+    }
+
+    /// `never`
+    pub(super) fn never(self) -> TSType<'a> {
+        TSType::new_ts_never_keyword(SPAN, self.ast)
+    }
+
+    /// `object`
+    pub(super) fn object(self) -> TSType<'a> {
+        TSType::new_ts_object_keyword(SPAN, self.ast)
     }
 
     /// `void`
@@ -197,6 +242,73 @@ impl<'a> Ts<'a> {
     /// `undefined`
     pub(super) fn undefined(self) -> TSType<'a> {
         TSType::new_ts_undefined_keyword(SPAN, self.ast)
+    }
+
+    /// `"text"`
+    pub(super) fn literal(self, text: &str) -> TSType<'a> {
+        let literal = TSLiteral::new_string_literal(SPAN, self.text(text), None, self.ast);
+        TSType::new_ts_literal_type(SPAN, literal, self.ast)
+    }
+
+    /// `item[]`
+    pub(super) fn array(self, item: TSType<'a>) -> TSType<'a> {
+        TSType::new_ts_array_type(SPAN, item, self.ast)
+    }
+
+    /// `[items]`
+    pub(super) fn tuple(self, items: impl IntoIterator<Item = TSType<'a>>) -> TSType<'a> {
+        let items = items.into_iter().map(TSTupleElement::from);
+        TSType::new_ts_tuple_type(SPAN, ArenaVec::from_iter_in(items, self.ast), self.ast)
+    }
+
+    /// `members` joined by `|`, or `never` for none.
+    pub(super) fn union(self, members: impl IntoIterator<Item = TSType<'a>>) -> TSType<'a> {
+        let mut members = ArenaVec::from_iter_in(members, self.ast);
+        match members.len() {
+            0 => self.never(),
+            1 => members.remove(0),
+            _ => TSType::new_ts_union_type(SPAN, members, self.ast),
+        }
+    }
+
+    /// `{ members }`
+    pub(super) fn type_literal(
+        self,
+        members: impl IntoIterator<Item = TSSignature<'a>>,
+    ) -> TSType<'a> {
+        TSType::new_ts_type_literal(SPAN, ArenaVec::from_iter_in(members, self.ast), self.ast)
+    }
+
+    /// `key?: ty`, with the JSDoc that attaches at `docs`.
+    ///
+    /// A `key` that isn't an identifier prints quoted.
+    pub(super) fn property(
+        self,
+        docs: Span,
+        key: &str,
+        optionality: Optionality,
+        ty: TSType<'a>,
+    ) -> TSSignature<'a> {
+        let key = match is_identifier_name_patched(key) {
+            true => PropertyKey::new_static_identifier(SPAN, self.text(key), self.ast),
+            false => PropertyKey::new_string_literal(SPAN, self.text(key), None, self.ast),
+        };
+        let optional = optionality == Optionality::Optional;
+        let ty = Some(TSTypeAnnotation::boxed(SPAN, ty, self.ast));
+        TSSignature::new_ts_property_signature(docs, false, optional, false, key, ty, self.ast)
+    }
+
+    /// `[name: key]: ty`
+    pub(super) fn index_signature(
+        self,
+        name: Ident,
+        key: TSType<'a>,
+        ty: TSType<'a>,
+    ) -> TSSignature<'a> {
+        let key = TSTypeAnnotation::boxed(SPAN, key, self.ast);
+        let name = TSIndexSignatureName::new(SPAN, name.0, key, self.ast);
+        let ty = TSTypeAnnotation::boxed(SPAN, ty, self.ast);
+        TSSignature::new_ts_index_signature(SPAN, name, ty, false, false, self.ast)
     }
 
     /// `typeof import("source").name`

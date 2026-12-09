@@ -111,6 +111,6 @@ fn declared(shape: &Shape) -> String {
     let ast = AstBuilder::new(&allocator);
     let mut printer = Printer::new(&ast);
     let mut codegen = Codegen::new();
-    Declaring::new(&mut printer, named(shape)).ts(shape).print(&mut codegen, Context::default());
+    Declaring::new(&mut printer, named(shape)).ty(shape).print(&mut codegen, Context::default());
     codegen.into_source_text()
 }

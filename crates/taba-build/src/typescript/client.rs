@@ -260,15 +260,15 @@ fn types_file(types: &Declarations) -> File {
 fn functions_file(specifier: &str, procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
     let ast = AstBuilder::new(&allocator);
-    let ts = Ts::new(&ast);
     let mut printer = Printer::new(&ast);
+    let ts = printer.ts;
     let interfaces = procedures.values().map(|procedure| options(procedure));
     let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
     let names = names.into_iter().map(|(imported, local)| ts.specifier(imported, local));
     let imports = [printer.import_types(specifier), ts.import_type(names, RPC)];
     let body = procedures
         .iter()
-        .map(|(&function, procedure)| signature(ts, &mut printer, function, procedure))
+        .map(|(&function, procedure)| signature(&mut printer, function, procedure))
         .collect();
 
     declarations_file(printer, imports, body)
@@ -287,11 +287,11 @@ fn declarations_file<'a>(
 
 /// `export declare function buy(request: ..., options?: $CallOptions): Promise<...>;`
 fn signature<'a>(
-    ts: Ts<'a>,
     printer: &mut Printer<'a>,
     function: Ident,
     procedure: &procedure::Declaration,
 ) -> Statement<'a> {
+    let ts = printer.ts;
     let named = (procedure.named)();
     let span = printer.comments.jsdoc(named.docs);
     printer.origin(&[function.0], named, Vec::new());
@@ -300,12 +300,12 @@ fn signature<'a>(
     let mut types = Declaring::new(printer, named);
 
     let request = takes_request(procedure).then(|| {
-        let request = types.ts(&Shape::Reference(procedure.named, &[]));
+        let request = types.ty(&Shape::Reference(procedure.named, &[]));
         ts.parameter(Ident("request"), Optionality::Required, request)
     });
 
     let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
-    let value = ts.reference(RESULT, [types.ts(value), types.ts(procedure.error)]);
+    let value = ts.reference(RESULT, [types.ty(value), types.ty(procedure.error)]);
     let returned = match procedure.reply {
         ReplyShape::Once(_) => ts.reference(Ident("Promise"), [value]),
         ReplyShape::AsyncIter(_) => {
@@ -353,8 +353,8 @@ fn caller<'a>(
     let takes_request = takes_request(procedure);
     let request = Ident("request");
     let options = Ident("options");
-    let sent = if takes_request { ts.name(request) } else { ts.null() };
-    let wire = ts.string(&(procedure.named)().path());
+    let sent = if takes_request { ts.name(request) } else { ts.null_literal() };
+    let wire = ts.string_literal(&(procedure.named)().path());
     let (_, local) = session(procedure);
     let call = ts.call(ts.name(local), [wire, sent, ts.name(options)]);
     let parameters = takes_request.then_some(request).into_iter().chain([options]);
