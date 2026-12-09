@@ -1,4 +1,4 @@
-use std::{fmt, io, path::PathBuf};
+use std::{collections::BTreeSet, fmt, io, path::PathBuf};
 
 /// Failed to write a client.
 #[derive(Debug)]
@@ -6,9 +6,7 @@ pub struct WriteError(Kind);
 
 #[derive(Debug)]
 enum Kind {
-    Reserved { procedure: String, function: &'static str },
-    Duplicate { procedures: [String; 2], function: &'static str },
-    Unmarked(PathBuf),
+    Refused(BTreeSet<Refusal>),
     Io { path: PathBuf, error: io::Error },
     Transform { path: PathBuf, error: io::Error },
     Workspace(io::Error),
@@ -19,16 +17,8 @@ impl WriteError {
         |error| Self::io(path, error)
     }
 
-    pub(super) fn reserved(procedure: String, function: &'static str) -> Self {
-        Self(Kind::Reserved { procedure, function })
-    }
-
-    pub(super) fn duplicate(procedures: [String; 2], function: &'static str) -> Self {
-        Self(Kind::Duplicate { procedures, function })
-    }
-
-    pub(super) fn unmarked(path: impl Into<PathBuf>) -> Self {
-        Self(Kind::Unmarked(path.into()))
+    pub(super) fn refused(refusals: BTreeSet<Refusal>) -> Self {
+        Self(Kind::Refused(refusals))
     }
 
     pub(super) fn io(path: impl Into<PathBuf>, error: io::Error) -> Self {
@@ -47,22 +37,9 @@ impl WriteError {
 impl fmt::Display for WriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            Kind::Reserved { procedure, function } => {
-                write!(
-                    f,
-                    "failed client for `{procedure}`: `{function}` can't name a JavaScript \
-                     function, so set its `Procedure::NAME`"
-                )
-            }
-            Kind::Duplicate { procedures: [first, second], function } => {
-                write!(
-                    f,
-                    "failed client for `{first}` and `{second}`: both would export as \
-                     `{function}`, so set `Procedure::NAME` on one"
-                )
-            }
-            Kind::Unmarked(path) => {
-                write!(f, "failed client write of {}: taba didn't write it", path.display())
+            Kind::Refused(refusals) => {
+                f.write_str("failed client write:")?;
+                refusals.iter().try_for_each(|refusal| write!(f, "\n\t{refusal}"))
             }
             Kind::Io { path, error } => {
                 write!(f, "failed client write of {}: {error}", path.display())
@@ -76,3 +53,34 @@ impl fmt::Display for WriteError {
 }
 
 impl std::error::Error for WriteError {}
+
+/// A reason [`Build::write`](super::Build::write) failed.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Refusal {
+    Reserved { procedure: String, function: &'static str },
+    Duplicate { procedures: BTreeSet<String>, function: &'static str },
+    Unmarked(PathBuf),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reserved { procedure, function } => write!(
+                f,
+                "`{procedure}`: `{function}` can't name a JavaScript function, so set its \
+                 `Procedure::NAME`"
+            ),
+            Self::Duplicate { procedures, function } => {
+                let procedures: Vec<_> =
+                    procedures.iter().map(|path| format!("`{path}`")).collect();
+                let procedures = procedures.join(", ");
+                write!(
+                    f,
+                    "{procedures}: each would export as `{function}`, so set \
+                     `Procedure::NAME` on all but one"
+                )
+            }
+            Self::Unmarked(path) => write!(f, "{}: taba didn't write it", path.display()),
+        }
+    }
+}

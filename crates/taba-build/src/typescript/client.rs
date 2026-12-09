@@ -36,6 +36,7 @@ use taba_rolldown::oxc::{
     syntax::keyword::is_reserved_keyword,
 };
 
+use self::error::Refusal;
 pub use self::error::WriteError;
 use super::{Comments, Declarations, Declaring, Origins, Printer};
 
@@ -113,20 +114,29 @@ impl Build {
     ///
     /// # Errors
     ///
-    /// A procedure can't name a JavaScript function, or a file can't be written.
+    /// Every procedure and file taba won't write, before it writes any, or a file it can't write.
     pub fn write(mut self) -> Result<(), WriteError> {
         let root = workspace()?;
         let mut transform = self.transform.take();
-        for client in self.clients()?.values() {
-            write(client.directory, client.finished(&root, &mut transform)?)?;
+        let mut refusals = BTreeSet::new();
+        let mut files = BTreeMap::new();
+        let mut found = BTreeMap::new();
+        for client in self.clients(&mut refusals).values() {
+            files.extend(client.finished(&root, &mut transform)?);
+            found.extend(walk(client.directory)?);
+        }
+        let changes = plan(&found, files, &mut refusals);
+        if !refusals.is_empty() {
+            return Err(WriteError::refused(refusals));
         }
 
-        Ok(())
+        apply(changes)
     }
 
     /// Each directory's client, holding the procedures from every list aimed at it.
-    fn clients(&self) -> Result<BTreeMap<&Path, Client<'_>>, WriteError> {
+    fn clients(&self, refusals: &mut BTreeSet<Refusal>) -> BTreeMap<&Path, Client<'_>> {
         let mut clients = BTreeMap::new();
+        let mut clashes = BTreeMap::new();
         for (procedures, directory) in &self.lists {
             let client = Client { directory, procedures: BTreeMap::new() };
             let client = clients.entry(directory.as_path()).or_insert(client);
@@ -135,19 +145,24 @@ impl Build {
                 let function = declaration.function;
                 // every module runs in strict mode, which can't bind these either
                 if is_reserved_keyword(function) || matches!(function, "eval" | "arguments") {
-                    return Err(WriteError::reserved(named.path(), function));
+                    refusals.insert(Refusal::Reserved { procedure: named.path(), function });
+                    continue;
                 }
 
                 let module = client.procedures.entry(named.module_path).or_default();
                 let first = module.entry(function).or_insert(declaration);
                 let first = (first.named)();
                 if first.name != named.name {
-                    return Err(WriteError::duplicate([first.path(), named.path()], function));
+                    let clash = clashes.entry((directory, named.module_path, function));
+                    clash.or_insert_with(|| BTreeSet::from([first.path()])).insert(named.path());
                 }
             }
         }
+        for ((.., function), procedures) in clashes {
+            refusals.insert(Refusal::Duplicate { procedures, function });
+        }
 
-        Ok(clients)
+        clients
     }
 }
 
@@ -160,7 +175,7 @@ struct Client<'b> {
 }
 
 impl Client<'_> {
-    /// The client's files, by path within its directory.
+    /// The client's files.
     ///
     /// Every type goes in the client's `index.d.ts`, and each module with procedures gets an
     /// `index.js` and `index.d.ts` of its own.
@@ -174,11 +189,12 @@ impl Client<'_> {
             types.add(value);
             types.add(procedure.error);
         }
-        let mut files = vec![(DECLARATIONS_FILE.into(), types_file(&types))];
+        let mut files = vec![(self.directory.join(DECLARATIONS_FILE), types_file(&types))];
         for (module_path, procedures) in &self.procedures {
             let procedures: Vec<_> = procedures.values().copied().collect();
             let segments: Vec<_> = module_path.split("::").collect();
-            let directory: PathBuf = segments.iter().collect();
+            let mut directory = self.directory.to_path_buf();
+            directory.extend(&segments);
             files.push((directory.join(SCRIPT_FILE), script(&procedures)));
             let specifier = format!("{}{SCRIPT_FILE}", "../".repeat(segments.len()));
             let functions = functions_file(&specifier, &procedures);
@@ -193,20 +209,17 @@ impl Client<'_> {
         root: &Path,
         transform: &mut Option<Transform>,
     ) -> Result<Vec<(PathBuf, String)>, WriteError> {
-        let absolute =
-            path::absolute(self.directory).map_err(WriteError::pathed(self.directory))?;
         let mut finished = Vec::new();
         for (path, mut file) in self.files() {
             let (File::Script(text) | File::Declarations { text, .. }) = &mut file;
             if let Some(transform) = transform {
-                let path = self.directory.join(&path);
                 *text =
                     transform(&path, text).map_err(|error| WriteError::transform(&path, error))?;
             }
             match file {
                 File::Script(text) => finished.push((path, text)),
                 File::Declarations { text, origins } => {
-                    let mut directory = absolute.join(&path);
+                    let mut directory = path::absolute(&path).map_err(WriteError::pathed(&path))?;
                     directory.pop();
                     let map = map::map(DECLARATIONS_FILE, &text, &origins, |file| {
                         source(root, &directory, file)
@@ -478,13 +491,8 @@ enum Change {
     Write(PathBuf, String),
 }
 
-/// Replaces the files Taba wrote in `directory` with `files`.
-///
-/// Changes nothing if something that isn't Taba's is in the way. Case doesn't matter, so every
-/// platform behaves the same.
-fn write(directory: &Path, files: Vec<(PathBuf, String)>) -> Result<(), WriteError> {
-    let found = walk(directory)?;
-    for change in plan(directory, &found, files)? {
+fn apply(changes: Vec<Change>) -> Result<(), WriteError> {
+    for change in changes {
         match change {
             Change::RemoveFile(path) => {
                 fs::remove_file(&path).map_err(WriteError::pathed(path))?;
@@ -507,33 +515,32 @@ fn write(directory: &Path, files: Vec<(PathBuf, String)>) -> Result<(), WriteErr
 fn walk(directory: &Path) -> Result<BTreeMap<PathBuf, Found>, WriteError> {
     let mut found = BTreeMap::new();
     let mut maps = Vec::new();
-    let mut directories = vec![PathBuf::new()];
-    while let Some(relative) = directories.pop() {
-        let path = directory.join(&relative);
-        let entries = match fs::read_dir(&path) {
+    let mut directories = vec![directory.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(WriteError::io(&path, error)),
+            Err(error) => return Err(WriteError::io(&directory, error)),
         };
 
         for entry in entries {
-            let entry = entry.map_err(WriteError::pathed(&path))?;
+            let entry = entry.map_err(WriteError::pathed(&directory))?;
             let name = entry.file_name();
-            let relative = relative.join(&name);
             let path = entry.path();
             let kind = entry.file_type().map_err(WriteError::pathed(&path))?;
             let read = || fs::read(&path).map_err(WriteError::pathed(&path));
             if kind.is_dir() {
-                directories.push(relative.clone());
-                found.insert(relative, Found::Directory);
+                directories.push(path.clone());
+                found.insert(path, Found::Directory);
             } else if kind.is_file() && name == MAP_FILE {
-                maps.push((relative, read()?));
+                let contents = read()?;
+                maps.push((path, contents));
             } else if kind.is_file() && (name == SCRIPT_FILE || name == DECLARATIONS_FILE) {
                 let contents = read()?;
                 let taba = is_marked(&contents);
-                found.insert(relative, if taba { Found::Taba(contents) } else { Found::Other });
+                found.insert(path, if taba { Found::Taba(contents) } else { Found::Other });
             } else {
-                found.insert(relative, Found::Other);
+                found.insert(path, Found::Other);
             }
         }
     }
@@ -548,12 +555,14 @@ fn walk(directory: &Path) -> Result<BTreeMap<PathBuf, Found>, WriteError> {
     Ok(found)
 }
 
+/// The changes that replace the files taba wrote with `files`.
+///
+/// Refuses anything else in the way. Case doesn't matter, so every platform behaves the same.
 fn plan(
-    directory: &Path,
     found: &BTreeMap<PathBuf, Found>,
-    files: Vec<(PathBuf, String)>,
-) -> Result<Vec<Change>, WriteError> {
-    let files: BTreeMap<PathBuf, String> = files.into_iter().collect();
+    files: BTreeMap<PathBuf, String>,
+    refusals: &mut BTreeSet<Refusal>,
+) -> Vec<Change> {
     let directories: BTreeSet<&Path> =
         files.keys().flat_map(|path| path.ancestors().skip(1)).collect();
     let names: BTreeSet<String> =
@@ -569,18 +578,19 @@ fn plan(
         let stays = match found {
             Found::Taba(_) if files.contains_key(path) => true,
             Found::Taba(_) => {
-                changes.push(Change::RemoveFile(directory.join(path)));
+                changes.push(Change::RemoveFile(path.to_path_buf()));
                 false
             }
 
             Found::Directory if directories.contains(path) => true,
             Found::Directory if held.contains(path) && !left.contains(path) => {
-                changes.push(Change::RemoveDir(directory.join(path)));
+                changes.push(Change::RemoveDir(path.to_path_buf()));
                 false
             }
 
             _ if names.contains(&lowercase(path)) => {
-                return Err(WriteError::unmarked(directory.join(path)));
+                refusals.insert(Refusal::Unmarked(path.to_path_buf()));
+                true
             }
 
             _ => true,
@@ -595,11 +605,11 @@ fn plan(
     for (path, contents) in files {
         match found.get(&path) {
             Some(Found::Taba(disk)) if disk == contents.as_bytes() => {}
-            _ => changes.push(Change::Write(directory.join(path), contents)),
+            _ => changes.push(Change::Write(path, contents)),
         }
     }
 
-    Ok(changes)
+    changes
 }
 
 fn lowercase(path: &Path) -> String {
@@ -615,7 +625,9 @@ fn is_marked(contents: &[u8]) -> bool {
 mod tests {
     use std::fs;
 
-    use super::{MARKER, write};
+    use taba::Procedures;
+
+    use super::{Build, MARKER};
 
     #[test]
     fn a_write_replaces_and_deletes_only_its_own_files() {
@@ -623,7 +635,8 @@ mod tests {
         let _ = fs::remove_dir_all(&directory);
         let marked = |contents: &str| format!("// {MARKER}\n{contents}\n");
         for (file, contents) in [
-            ("index.js", marked("taba's, from before")),
+            ("index.d.ts", marked("taba's, from before")),
+            ("INDEX.D.TS.MAP", "the app's own\n".into()),
             ("index.js.map", "{}".into()),
             ("notes.md", "the app's own\n".into()),
             ("shop/index.js", marked("a module since deleted")),
@@ -634,23 +647,38 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, contents).unwrap();
         }
+        let listing = || {
+            let entries = fs::read_dir(&directory).unwrap();
+            let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+            paths.sort();
+            let files: Vec<_> = paths
+                .iter()
+                .map(|path| {
+                    let contents = fs::read_to_string(path).ok();
+                    format!("{}: {contents:?}", path.file_name().unwrap().display())
+                })
+                .collect();
+            files.join("\n")
+        };
+        let build = || Build::new().package(Procedures::new(), &directory);
 
-        let refused = write(&directory, vec![("NOTES.md".into(), marked("taba's"))]).is_err();
-        write(&directory, vec![("index.js".into(), marked("taba's"))]).unwrap();
-        let entries = fs::read_dir(&directory).unwrap();
-        let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
-        paths.sort();
-        let files: Vec<_> = paths
-            .iter()
-            .map(|path| {
-                let contents = fs::read_to_string(path).ok();
-                format!("{}: {contents:?}", path.file_name().unwrap().display())
-            })
-            .collect();
+        let refused = build().write().is_err();
+        let after_refusal = listing();
+        fs::remove_file(directory.join("INDEX.D.TS.MAP")).unwrap();
+        build().write().unwrap();
+        let after_write = listing();
         fs::remove_dir_all(&directory).unwrap();
-        insta::assert_snapshot!(format!("refused: {refused}\n{}", files.join("\n")), @r#"
+        let snapshot = format!("refused: {refused}\n{after_refusal}\n\n{after_write}");
+        insta::assert_snapshot!(snapshot, @r#"
         refused: true
-        index.js: Some("// @generated by taba-build\ntaba's\n")
+        INDEX.D.TS.MAP: Some("the app's own\n")
+        index.d.ts: Some("// @generated by taba-build\ntaba's, from before\n")
+        index.js.map: Some("{}")
+        notes.md: Some("the app's own\n")
+        shop: None
+
+        index.d.ts: Some("// @generated by taba-build\nimport type * as $ from \"./index.js\";\n//# sourceMappingURL=index.d.ts.map\n")
+        index.d.ts.map: Some("{\"version\":3,\"file\":\"index.d.ts\",\"names\":[],\"sources\":[],\"mappings\":\"A;A,Y,K,C,M,Y,C;;A\"}")
         index.js.map: Some("{}")
         notes.md: Some("the app's own\n")
         "#);
