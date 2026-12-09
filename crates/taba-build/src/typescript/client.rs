@@ -14,23 +14,15 @@ use sugar_path::SugarPath;
 use taba::{
     __private::{
         procedure::{self, ReplyShape},
-        typescript::Shape,
+        typescript::{Optionality, Shape},
     },
     Procedures,
 };
 use taba_rolldown::oxc::{
-    allocator::{Allocator, Vec as ArenaVec},
-    ast::{
-        ast::{
-            BindingIdentifier, BindingPattern, Declaration, FormalParameter, FormalParameterKind,
-            FormalParameters, FunctionType, ImportDeclarationSpecifier, ImportOrExportKind,
-            ModuleExportName, Statement, StringLiteral, TSType, TSTypeAnnotation, TSTypeName,
-            TSTypeParameterInstantiation,
-        },
-        builder::AstBuilder,
-    },
+    allocator::Allocator,
+    ast::{ast::Statement, builder::AstBuilder},
     codegen::{Codegen, Context, Gen},
-    span::{SPAN, SourceType, Span},
+    span::SourceType,
 };
 
 use self::error::Refusal;
@@ -56,7 +48,7 @@ const MAP_FILE: &str = "index.d.ts.map";
 const RPC: &str = "@taba-build/rpc";
 
 /// The name a declarations file imports `@taba-build/rpc`'s `Result` as.
-const RESULT: &str = "$Result";
+const RESULT: Ident = Ident("$Result");
 
 /// One of a client's files, before `transform`.
 enum File {
@@ -268,13 +260,18 @@ fn types_file(types: &Declarations) -> File {
 fn functions_file(specifier: &str, procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
     let ast = AstBuilder::new(&allocator);
+    let ts = Ts::new(&ast);
     let mut printer = Printer::new(&ast);
-    let body = procedures.values().map(|procedure| signature(&mut printer, procedure)).collect();
     let interfaces = procedures.values().map(|procedure| options(procedure));
-    let names: BTreeSet<_> = iter::once(("Result", RESULT)).chain(interfaces).collect();
-    let types = printer.import_types(specifier);
-    let rpc = import(&ast, SPAN, ImportOrExportKind::Type, names);
-    declarations_file(printer, [types, rpc], body)
+    let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
+    let names = names.into_iter().map(|(imported, local)| ts.specifier(imported, local));
+    let imports = [printer.import_types(specifier), ts.import_type(names, RPC)];
+    let body = procedures
+        .iter()
+        .map(|(&function, procedure)| signature(ts, &mut printer, function, procedure))
+        .collect();
+
+    declarations_file(printer, imports, body)
 }
 
 fn declarations_file<'a>(
@@ -289,55 +286,44 @@ fn declarations_file<'a>(
 }
 
 /// `export declare function buy(request: ..., options?: $CallOptions): Promise<...>;`
-fn signature<'a>(printer: &mut Printer<'a>, procedure: &procedure::Declaration) -> Statement<'a> {
-    let ast = printer.ast;
+fn signature<'a>(
+    ts: Ts<'a>,
+    printer: &mut Printer<'a>,
+    function: Ident,
+    procedure: &procedure::Declaration,
+) -> Statement<'a> {
     let named = (procedure.named)();
     let span = printer.comments.jsdoc(named.docs);
-    let function = procedure.function;
-    printer.origin(&[function], named, Vec::new());
+    printer.origin(&[function.0], named, Vec::new());
 
     // only a type's own declaration holds parameters or parts, so any `named` prints these
     let mut types = Declaring::new(printer, named);
 
     let request = takes_request(procedure).then(|| {
         let request = types.ts(&Shape::Reference(procedure.named, &[]));
-        parameter(ast, "request", request, false)
+        ts.parameter(Ident("request"), Optionality::Required, request)
     });
+
     let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
-    let value = reference(ast, RESULT, [types.ts(value), types.ts(procedure.error)]);
+    let value = ts.reference(RESULT, [types.ts(value), types.ts(procedure.error)]);
     let returned = match procedure.reply {
-        ReplyShape::Once(_) => reference(ast, "Promise", [value]),
+        ReplyShape::Once(_) => ts.reference(Ident("Promise"), [value]),
         ReplyShape::AsyncIter(_) => {
-            let void = TSType::new_ts_void_keyword(SPAN, ast);
-            let undefined = TSType::new_ts_undefined_keyword(SPAN, ast);
-            reference(ast, "AsyncGenerator", [value, void, undefined])
+            ts.reference(Ident("AsyncGenerator"), [value, ts.void(), ts.undefined()])
         }
     };
-    let (_, interface) = options(procedure);
+
     // `AsyncIteratorOptions` requires its signal
-    let optional = matches!(procedure.reply, ReplyShape::Once(_));
-    let options = parameter(ast, "options", reference(ast, interface, []), optional);
-    let parameters = ArenaVec::from_iter_in(request.into_iter().chain([options]), ast);
-    let kind = FormalParameterKind::FormalParameter;
-    let parameters = FormalParameters::boxed(SPAN, kind, parameters, None, ast);
-    let returned = TSTypeAnnotation::boxed(SPAN, returned, ast);
-    let id = BindingIdentifier::new(SPAN, function, ast);
-    let declared = FunctionType::TSDeclareFunction;
-    let function = Declaration::new_function_declaration(
-        SPAN,
-        declared,
-        Some(id),
-        false,
-        false,
-        true,
-        None,
-        None,
-        parameters,
-        Some(returned),
-        None,
-        ast,
-    );
-    Statement::new_export_declaration(span, function, ast)
+    let optionality = match procedure.reply {
+        ReplyShape::Once(_) => Optionality::Optional,
+        ReplyShape::AsyncIter(_) => Optionality::Required,
+    };
+
+    let (_, interface) = options(procedure);
+    let options = ts.parameter(Ident("options"), optionality, ts.reference(interface, []));
+    let parameters = request.into_iter().chain([options]);
+
+    ts.export(span, ts.declare_function(function, parameters, returned))
 }
 
 /// A module's `index.js`, a function calling each of `procedures` through `@taba-build/rpc`.
@@ -392,55 +378,11 @@ fn session(procedure: &procedure::Declaration) -> (Ident, Ident) {
 }
 
 /// The `@taba-build/rpc` interface a procedure's options take, and its name in a declarations file.
-fn options(procedure: &procedure::Declaration) -> (&'static str, &'static str) {
+fn options(procedure: &procedure::Declaration) -> (Ident, Ident) {
     match procedure.reply {
-        ReplyShape::Once(_) => ("CallOptions", "$CallOptions"),
-        ReplyShape::AsyncIter(_) => ("AsyncIteratorOptions", "$AsyncIteratorOptions"),
+        ReplyShape::Once(_) => (Ident("CallOptions"), Ident("$CallOptions")),
+        ReplyShape::AsyncIter(_) => (Ident("AsyncIteratorOptions"), Ident("$AsyncIteratorOptions")),
     }
-}
-
-/// `import { call as $call } from "@taba-build/rpc";`, with each `(imported, local)` pair.
-fn import<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    kind: ImportOrExportKind,
-    names: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> Statement<'a> {
-    let specifiers = names.into_iter().map(|(imported, local)| {
-        let imported = ModuleExportName::new_identifier_name(SPAN, imported, ast);
-        let local = BindingIdentifier::new(SPAN, local, ast);
-        let value = ImportOrExportKind::Value;
-        ImportDeclarationSpecifier::new_import_specifier(SPAN, imported, local, value, ast)
-    });
-    let specifiers = ArenaVec::from_iter_in(specifiers, ast);
-    let source = StringLiteral::new(SPAN, RPC, None, ast);
-    Statement::new_import_declaration(span, Some(specifiers), source, None, None, kind, ast)
-}
-
-/// A parameter named `name`, typed in a declarations file.
-fn parameter<'a>(
-    ast: &AstBuilder<'a>,
-    name: &'a str,
-    ty: TSType<'a>,
-    optional: bool,
-) -> FormalParameter<'a> {
-    let pattern = BindingPattern::new_binding_identifier(SPAN, name, ast);
-    let annotation = Some(TSTypeAnnotation::boxed(SPAN, ty, ast));
-    FormalParameter::new(SPAN, [], pattern, annotation, None, optional, None, false, false, ast)
-}
-
-/// `Name<arguments>`.
-fn reference<'a, const N: usize>(
-    ast: &AstBuilder<'a>,
-    name: &'a str,
-    arguments: [TSType<'a>; N],
-) -> TSType<'a> {
-    let name = TSTypeName::new_identifier_reference(SPAN, name, ast);
-    let arguments = (N > 0).then(|| {
-        let arguments = ArenaVec::from_array_in(arguments, ast);
-        TSTypeParameterInstantiation::boxed(SPAN, arguments, ast)
-    });
-    TSType::new_ts_type_reference(SPAN, name, arguments, ast)
 }
 
 enum Found {

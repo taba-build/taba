@@ -1,14 +1,16 @@
 //! TypeScript syntax, one method per form.
 
+use taba::__private::typescript::Optionality;
 use taba_rolldown::oxc::{
     allocator::{GetAllocator, Vec as ArenaVec},
     ast::{
         ast::{
             Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, Declaration,
-            Expression, FormalParameter, FormalParameterKind, FormalParameters,
+            Expression, FormalParameter, FormalParameterKind, FormalParameters, FunctionType,
             ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Statement,
-            StringLiteral, TSImportTypeQualifier, TSType, TSTypeQueryExprName,
-            VariableDeclarationKind, VariableDeclarator,
+            StringLiteral, TSImportTypeQualifier, TSType, TSTypeAnnotation, TSTypeName,
+            TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
+            VariableDeclarator,
         },
         builder::AstBuilder,
     },
@@ -55,6 +57,18 @@ impl<'a> Ts<'a> {
         Statement::new_import_declaration(SPAN, specifiers, source, None, None, kind, self.ast)
     }
 
+    /// `import type { specifiers } from "source";`
+    pub(super) fn import_type(
+        self,
+        specifiers: impl IntoIterator<Item = ImportDeclarationSpecifier<'a>>,
+        source: &str,
+    ) -> Statement<'a> {
+        let specifiers = Some(ArenaVec::from_iter_in(specifiers, self.ast));
+        let source = StringLiteral::new(SPAN, self.text(source), None, self.ast);
+        let kind = ImportOrExportKind::Type;
+        Statement::new_import_declaration(SPAN, specifiers, source, None, None, kind, self.ast)
+    }
+
     /// `imported as local`
     pub(super) fn specifier(self, imported: Ident, local: Ident) -> ImportDeclarationSpecifier<'a> {
         let imported = ModuleExportName::new_identifier_name(SPAN, imported.0, self.ast);
@@ -74,6 +88,48 @@ impl<'a> Ts<'a> {
         let declarator = VariableDeclarator::new(SPAN, name, None, Some(value), false, self.ast);
         let kind = VariableDeclarationKind::Const;
         Declaration::new_variable_declaration(SPAN, kind, [declarator], false, self.ast)
+    }
+
+    /// `declare function name(parameters): returned;`
+    pub(super) fn declare_function(
+        self,
+        name: Ident,
+        parameters: impl IntoIterator<Item = FormalParameter<'a>>,
+        returned: TSType<'a>,
+    ) -> Declaration<'a> {
+        let name = BindingIdentifier::new(SPAN, name.0, self.ast);
+        let parameters = ArenaVec::from_iter_in(parameters, self.ast);
+        let kind = FormalParameterKind::FormalParameter;
+        let parameters = FormalParameters::boxed(SPAN, kind, parameters, None, self.ast);
+        let returned = TSTypeAnnotation::boxed(SPAN, returned, self.ast);
+        let declared = FunctionType::TSDeclareFunction;
+        Declaration::new_function_declaration(
+            SPAN,
+            declared,
+            Some(name),
+            false,
+            false,
+            true,
+            None,
+            None,
+            parameters,
+            Some(returned),
+            None,
+            self.ast,
+        )
+    }
+
+    /// `name?: ty`
+    pub(super) fn parameter(
+        self,
+        name: Ident,
+        optionality: Optionality,
+        ty: TSType<'a>,
+    ) -> FormalParameter<'a> {
+        let name = BindingPattern::new_binding_identifier(SPAN, name.0, self.ast);
+        let optional = optionality == Optionality::Optional;
+        let ty = Some(TSTypeAnnotation::boxed(SPAN, ty, self.ast));
+        FormalParameter::new(SPAN, [], name, ty, None, optional, None, false, false, self.ast)
     }
 
     /// `(parameters) => body`
@@ -118,6 +174,29 @@ impl<'a> Ts<'a> {
     /// `null`
     pub(super) fn null(self) -> Expression<'a> {
         Expression::new_null_literal(SPAN, self.ast)
+    }
+
+    /// `name<arguments>`
+    pub(super) fn reference(
+        self,
+        name: Ident,
+        arguments: impl IntoIterator<Item = TSType<'a>>,
+    ) -> TSType<'a> {
+        let name = TSTypeName::new_identifier_reference(SPAN, name.0, self.ast);
+        let arguments = ArenaVec::from_iter_in(arguments, self.ast);
+        let arguments = (!arguments.is_empty())
+            .then(|| TSTypeParameterInstantiation::boxed(SPAN, arguments, self.ast));
+        TSType::new_ts_type_reference(SPAN, name, arguments, self.ast)
+    }
+
+    /// `void`
+    pub(super) fn void(self) -> TSType<'a> {
+        TSType::new_ts_void_keyword(SPAN, self.ast)
+    }
+
+    /// `undefined`
+    pub(super) fn undefined(self) -> TSType<'a> {
+        TSType::new_ts_undefined_keyword(SPAN, self.ast)
     }
 
     /// `typeof import("source").name`
