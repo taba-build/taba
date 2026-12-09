@@ -143,8 +143,14 @@ impl Build {
         let mut clashes = BTreeMap::new();
         for declaration in self.procedures.iter().flat_map(Procedures::__declarations) {
             let named = (declaration.named)();
-            let Some(function) = Ident::new(declaration.function) else {
-                let function = declaration.function;
+            let function = declaration.function;
+
+            if function.starts_with('$') {
+                refusals.insert(Refusal::Dollar { procedure: named.path(), function });
+                continue;
+            }
+
+            let Some(function) = Ident::new(function) else {
                 refusals.insert(Refusal::Name { procedure: named.path(), function });
                 continue;
             };

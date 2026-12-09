@@ -58,6 +58,7 @@ impl std::error::Error for WriteError {}
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Refusal {
     Name { procedure: String, function: &'static str },
+    Dollar { procedure: String, function: &'static str },
     Duplicate { procedures: BTreeSet<String>, function: &'static str },
     Unmarked(PathBuf),
     Casing { found: PathBuf, wanted: PathBuf },
@@ -69,8 +70,11 @@ impl fmt::Display for Refusal {
         match self {
             Self::Name { procedure, function } => write!(
                 f,
-                "`{procedure}`: `{function}` can't name a JavaScript function, so set its \
-                 `Procedure::NAME`"
+                "`{procedure}`: can't export as `{function}`, so set its `Procedure::NAME`"
+            ),
+            Self::Dollar { procedure, function } => write!(
+                f,
+                "`{procedure}`: `{function}` starts with `$`, which taba currently reserves"
             ),
             Self::Duplicate { procedures, function } => {
                 let procedures: Vec<_> =
