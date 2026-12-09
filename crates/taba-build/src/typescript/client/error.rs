@@ -60,6 +60,7 @@ pub(super) enum Refusal {
     Reserved { procedure: String, function: &'static str },
     Duplicate { procedures: BTreeSet<String>, function: &'static str },
     Unmarked(PathBuf),
+    Casing { found: PathBuf, wanted: PathBuf },
 }
 
 impl fmt::Display for Refusal {
@@ -81,6 +82,10 @@ impl fmt::Display for Refusal {
                 )
             }
             Self::Unmarked(path) => write!(f, "{}: taba didn't write it", path.display()),
+            Self::Casing { found, wanted } => {
+                let (found, wanted) = (found.display(), wanted.display());
+                write!(f, "{found}: differs from taba's {wanted} only in casing")
+            }
         }
     }
 }

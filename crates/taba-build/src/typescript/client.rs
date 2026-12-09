@@ -565,8 +565,8 @@ fn plan(
 ) -> Vec<Change> {
     let directories: BTreeSet<&Path> =
         files.keys().flat_map(|path| path.ancestors().skip(1)).collect();
-    let names: BTreeSet<String> =
-        files.keys().flat_map(|path| path.ancestors()).map(lowercase).collect();
+    let ancestors = files.keys().flat_map(|path| path.ancestors());
+    let names: BTreeMap<String, &Path> = ancestors.map(|path| (lowercase(path), path)).collect();
     let held: BTreeSet<&Path> = found.keys().filter_map(|path| path.parent()).collect();
 
     let mut left = BTreeSet::new();
@@ -588,12 +588,20 @@ fn plan(
                 false
             }
 
-            _ if names.contains(&lowercase(path)) => {
-                refusals.insert(Refusal::Unmarked(path.to_path_buf()));
+            _ => {
+                match names.get(&lowercase(path)) {
+                    // any casing difference is in a directory above, which gets its own refusal
+                    Some(&wanted) if wanted.file_name() == path.file_name() => {
+                        refusals.insert(Refusal::Unmarked(path.to_path_buf()));
+                    }
+                    Some(&wanted) => {
+                        let wanted = wanted.to_path_buf();
+                        refusals.insert(Refusal::Casing { found: path.to_path_buf(), wanted });
+                    }
+                    None => {}
+                }
                 true
             }
-
-            _ => true,
         };
 
         if stays && let Some(parent) = path.parent() {
