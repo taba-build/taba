@@ -1,7 +1,4 @@
-use std::{
-    fmt, io,
-    path::{Path, PathBuf},
-};
+use std::{fmt, io, path::PathBuf};
 
 /// Failed to write a package's client.
 #[derive(Debug)]
@@ -18,24 +15,28 @@ enum Kind {
 }
 
 impl WriteError {
+    pub(super) fn pathed(path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
+        |error| Self::io(path, error)
+    }
+
     pub(super) fn reserved(procedure: String, function: String) -> Self {
         Self(Kind::Reserved { procedure, function })
     }
 
-    pub(super) fn unpaired(crate_: &'static str, directory: &Path) -> Self {
-        Self(Kind::Unpaired { crate_, directory: directory.to_path_buf() })
+    pub(super) fn unpaired(crate_: &'static str, directory: impl Into<PathBuf>) -> Self {
+        Self(Kind::Unpaired { crate_, directory: directory.into() })
     }
 
-    pub(super) fn unmarked(path: &Path) -> Self {
-        Self(Kind::Unmarked(path.to_path_buf()))
+    pub(super) fn unmarked(path: impl Into<PathBuf>) -> Self {
+        Self(Kind::Unmarked(path.into()))
     }
 
-    pub(super) fn io(path: &Path, error: io::Error) -> Self {
-        Self(Kind::Io { path: path.to_path_buf(), error })
+    pub(super) fn io(path: impl Into<PathBuf>, error: io::Error) -> Self {
+        Self(Kind::Io { path: path.into(), error })
     }
 
-    pub(super) fn transform(path: &Path, error: io::Error) -> Self {
-        Self(Kind::Transform { path: path.to_path_buf(), error })
+    pub(super) fn transform(path: impl Into<PathBuf>, error: io::Error) -> Self {
+        Self(Kind::Transform { path: path.into(), error })
     }
 
     pub(super) fn workspace(error: io::Error) -> Self {
