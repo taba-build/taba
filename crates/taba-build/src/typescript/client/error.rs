@@ -61,6 +61,7 @@ pub(super) enum Refusal {
     Duplicate { procedures: BTreeSet<String>, function: &'static str },
     Unmarked(PathBuf),
     Casing { found: PathBuf, wanted: PathBuf },
+    Folded([PathBuf; 2]),
 }
 
 impl fmt::Display for Refusal {
@@ -85,6 +86,10 @@ impl fmt::Display for Refusal {
             Self::Casing { found, wanted } => {
                 let (found, wanted) = (found.display(), wanted.display());
                 write!(f, "{found}: differs from taba's {wanted} only in casing")
+            }
+            Self::Folded([first, second]) => {
+                let (first, second) = (first.display(), second.display());
+                write!(f, "{first}, {second}: taba would write both, which differ only in casing")
             }
         }
     }

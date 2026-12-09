@@ -565,8 +565,13 @@ fn plan(
 ) -> Vec<Change> {
     let directories: BTreeSet<&Path> =
         files.keys().flat_map(|path| path.ancestors().skip(1)).collect();
-    let ancestors = files.keys().flat_map(|path| path.ancestors());
-    let names: BTreeMap<String, &Path> = ancestors.map(|path| (lowercase(path), path)).collect();
+    let mut names = BTreeMap::new();
+    for path in files.keys().flat_map(|path| path.ancestors()) {
+        let first = *names.entry(lowercase(path)).or_insert(path);
+        if first.file_name() != path.file_name() {
+            refusals.insert(Refusal::Folded([first, path].map(Path::to_path_buf)));
+        }
+    }
     let held: BTreeSet<&Path> = found.keys().filter_map(|path| path.parent()).collect();
 
     let mut left = BTreeSet::new();
