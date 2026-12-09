@@ -43,17 +43,16 @@ impl<'a> Ts<'a> {
         Self { ast }
     }
 
-    /// `import { specifiers } from "source";`, with the comment that attaches at `comment`.
+    /// `import { specifiers } from "source";`
     pub(super) fn import(
         self,
-        comment: Span,
         specifiers: impl IntoIterator<Item = ImportDeclarationSpecifier<'a>>,
         source: &str,
     ) -> Statement<'a> {
         let specifiers = Some(ArenaVec::from_iter_in(specifiers, self.ast));
         let source = StringLiteral::new(SPAN, self.text(source), None, self.ast);
         let kind = ImportOrExportKind::Value;
-        Statement::new_import_declaration(comment, specifiers, source, None, None, kind, self.ast)
+        Statement::new_import_declaration(SPAN, specifiers, source, None, None, kind, self.ast)
     }
 
     /// `imported as local`

@@ -275,11 +275,6 @@ impl Comments {
         self.leading(jsdoc(&text), kind, CommentContent::Jsdoc)
     }
 
-    /// The span of a node led by `// {text}`.
-    fn line(&mut self, text: &str) -> Span {
-        self.leading(format_args!("// {text}"), CommentKind::Line, CommentContent::None)
-    }
-
     /// Ends the program with `comment`, after its last statement.
     fn end(&mut self, comment: &str) {
         self.end = Some(comment.to_owned());
@@ -400,18 +395,18 @@ impl<'a> Printer<'a> {
     /// `import type * as $ from "./taba.js";`, the file importing itself.
     fn import_self(&self) -> Statement<'a> {
         let stem = Declarations::FILE.trim_end_matches(".d.ts");
-        self.import_types(SPAN, &format!("./{stem}.js"))
+        self.import_types(&format!("./{stem}.js"))
     }
 
     /// `import type * as $ from "{specifier}";`.
-    fn import_types(&self, span: Span, specifier: &str) -> Statement<'a> {
+    fn import_types(&self, specifier: &str) -> Statement<'a> {
         let ast = self.ast;
         let specifier = ast.allocator().alloc_str(specifier);
         let local = BindingIdentifier::new(SPAN, TYPES, ast);
         let namespace =
             ImportDeclarationSpecifier::new_import_namespace_specifier(SPAN, local, ast);
         Statement::new_import_declaration(
-            span,
+            SPAN,
             Some(ArenaVec::from_array_in([namespace], ast)),
             StringLiteral::new(SPAN, specifier, None, ast),
             None,
