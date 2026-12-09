@@ -569,9 +569,15 @@ impl<'p, 'a> Declaring<'p, 'a> {
                 ast,
             ));
         }
-        let literal = TSType::new_ts_type_literal(SPAN, members, ast);
+
+        // an empty type literal is `{}`, which takes any value but `null` and `undefined`
+        let declared = match members.is_empty() {
+            true => TSType::new_ts_object_keyword(SPAN, ast),
+            false => TSType::new_ts_type_literal(SPAN, members, ast),
+        };
+
         let Rest::Parts(parts) = object.rest else {
-            return literal;
+            return declared;
         };
         let parts = self.tuple(parts);
         let merge = match self.named.direction {
@@ -580,7 +586,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         };
         self.file.prelude.insert(merge);
         let name = TSTypeName::new_identifier_reference(SPAN, merge, ast);
-        let arguments = ArenaVec::from_array_in([literal, parts], ast);
+        let arguments = ArenaVec::from_array_in([declared, parts], ast);
         let arguments = TSTypeParameterInstantiation::boxed(SPAN, arguments, ast);
         TSType::new_ts_type_reference(SPAN, name, Some(arguments), ast)
     }

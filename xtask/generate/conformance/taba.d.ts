@@ -6,11 +6,15 @@ type $InputWithParts<Declared, Parts> = $Expanded<
   $InputWithRest<Declared & $AllKnown<Parts>, $AllInputRest<Parts>>
 >;
 type $Expanded<T> = T extends unknown ? { [Key in keyof T]: T[Key] } : never;
-type $Flattened<Part> = Part extends null ? {} : Part extends string ? $UnitVariant<Part> : Part;
+type $Flattened<Part> = Part extends null
+  ? object
+  : Part extends string
+    ? $UnitVariant<Part>
+    : Part;
 type $UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
 type $AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
   ? $Known<$Flattened<Part>> & $AllKnown<Tail>
-  : {};
+  : unknown;
 type $Known<Part> = Part extends unknown
   ? { [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }
   : never;
@@ -269,6 +273,12 @@ declare namespace generate.game {
     raw: number;
     kind: null;
   };
+  /** A pause between storms. */
+  export type Lull = object;
+  export namespace Lull {
+    /** A pause between storms. */
+    export type Input = object;
+  }
   /**
    * The mine, after a tick.
    *
@@ -361,7 +371,7 @@ declare namespace generate.game {
   }
   /** Ore piled up under a boost, by kind. */
   export type Stockpile = $OutputWithParts<
-    {},
+    object,
     [
       $.generate.game.Boost,
       {
@@ -372,7 +382,7 @@ declare namespace generate.game {
   export namespace Stockpile {
     /** Ore piled up under a boost, by kind. */
     export type Input = $InputWithParts<
-      {},
+      object,
       [
         $.generate.game.Boost.Input,
         {

@@ -20,7 +20,11 @@ type $InputWithParts<Declared, Parts> = $Expanded<
 type $Expanded<T> = T extends unknown ? { [Key in keyof T]: T[Key] } : never;
 
 /** The keys a part adds. `None` and a unit struct are `null` and add none. */
-type $Flattened<Part> = Part extends null ? {} : Part extends string ? $UnitVariant<Part> : Part;
+type $Flattened<Part> = Part extends null
+  ? object
+  : Part extends string
+    ? $UnitVariant<Part>
+    : Part;
 
 /** The key a unit variant `"A"` adds, `{ A: null }`. serde can't flatten a plain string. */
 type $UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
@@ -28,7 +32,7 @@ type $UnitVariant<Name extends string> = string extends Name ? never : Record<Na
 /** Every part's known keys, which serde takes before a map sees the rest. */
 type $AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
   ? $Known<$Flattened<Part>> & $AllKnown<Tail>
-  : {};
+  : unknown;
 
 /**
  * A part's known keys, without its index signature.

@@ -7,11 +7,15 @@ type $InputWithParts<Declared, Parts> = $Expanded<
   $InputWithRest<Declared & $AllKnown<Parts>, $AllInputRest<Parts>>
 >;
 type $Expanded<T> = T extends unknown ? { [Key in keyof T]: T[Key] } : never;
-type $Flattened<Part> = Part extends null ? {} : Part extends string ? $UnitVariant<Part> : Part;
+type $Flattened<Part> = Part extends null
+  ? object
+  : Part extends string
+    ? $UnitVariant<Part>
+    : Part;
 type $UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
 type $AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
   ? $Known<$Flattened<Part>> & $AllKnown<Tail>
-  : {};
+  : unknown;
 type $Known<Part> = Part extends unknown
   ? { [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }
   : never;

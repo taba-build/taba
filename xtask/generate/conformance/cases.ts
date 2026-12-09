@@ -139,3 +139,7 @@ export const case51: $.generate.game.Event.Input = { kind: "Boosted" };
 export const case52: $.generate.game.Event.Input = { kind: "Faded" };
 // @ts-expect-error serde_json: missing field `rate`
 export const case53: $.generate.game.Event.Input = { kind: "Stored" };
+// serde_json writes this for a `Lull`
+export const case54: $.generate.game.Lull = {};
+// @ts-expect-error serde_json: invalid type: integer `5`, expected struct Lull at line 1 column 1
+export const case55: $.generate.game.Lull.Input = 5;

@@ -249,6 +249,10 @@ struct Forecast {
 #[derive(Serialize, Deserialize, Output, Input)]
 struct Calm;
 
+/// A pause between storms.
+#[derive(Serialize, Deserialize, Output, Input)]
+struct Lull {}
+
 /// A parcel, whatever it holds.
 #[derive(Serialize, Deserialize, Output, Input)]
 struct Parcel<T> {
@@ -312,6 +316,7 @@ pub(crate) fn declarations() -> Declarations {
         .both::<Hold>()
         .both::<Notebook>()
         .both::<Forecast>()
+        .both::<Lull>()
         .both::<Parcel<Calm>>()
         .both::<Parcel<Weather>>()
         .both::<Parcel<Option<Boost>>>()
@@ -420,6 +425,9 @@ pub(crate) fn cases() -> Cases {
     cases.input::<Event>(r#"{"kind":"Boosted"}"#);
     cases.input::<Event>(r#"{"kind":"Faded"}"#);
     cases.input::<Event>(r#"{"kind":"Stored"}"#);
+
+    cases.output(&Lull {});
+    cases.input::<Lull>("5");
     cases
 }
 
