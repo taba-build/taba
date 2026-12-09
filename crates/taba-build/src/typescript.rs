@@ -259,7 +259,6 @@ fn export_types<'a>(ast: &AstBuilder<'a>, namespaces: &BTreeSet<&'static str>) -
 struct Comments {
     source: String,
     comments: Vec<Comment>,
-    end: Option<String>,
 }
 
 impl Comments {
@@ -271,39 +270,8 @@ impl Comments {
             text if text.contains('\n') => CommentKind::MultiLineBlock,
             _ => CommentKind::SingleLineBlock,
         };
-        self.leading(jsdoc(&text), kind, CommentContent::Jsdoc)
-    }
-
-    /// Ends the program with `comment`, after its last statement.
-    fn end(&mut self, comment: &str) {
-        self.end = Some(comment.to_owned());
-    }
-
-    /// A program of `body`, with these comments.
-    fn program<'a>(
-        mut self,
-        ast: &AstBuilder<'a>,
-        source_type: SourceType,
-        body: impl IntoIterator<Item = Statement<'a>>,
-    ) -> Program<'a> {
-        if let Some(end) = self.end.take() {
-            self.leading(end, CommentKind::Line, CommentContent::None);
-        }
-        let source = ast.allocator().alloc_str(&self.source);
-        let comments = ArenaVec::from_iter_in(self.comments, ast);
-        let body = ArenaVec::from_iter_in(body, ast);
-        let span = Span::new(0, source.len() as u32);
-        Program::new(span, source_type, source, comments, None, [], body, ast)
-    }
-
-    fn leading(
-        &mut self,
-        comment: impl fmt::Display,
-        kind: CommentKind,
-        content: CommentContent,
-    ) -> Span {
         let start = self.source.len() as u32;
-        self.source.push_str(&comment.to_string());
+        self.source.push_str(&jsdoc(&text).to_string());
         let end = self.source.len() as u32;
         self.comments.push(Comment {
             span: Span::new(start, end),
@@ -311,9 +279,22 @@ impl Comments {
             kind,
             position: CommentPosition::Leading,
             newlines: CommentNewlines::Trailing,
-            content,
+            content: CommentContent::Jsdoc,
         });
         Span::empty(end)
+    }
+
+    /// A program of `body`, with these comments.
+    fn program<'a>(
+        self,
+        ast: &AstBuilder<'a>,
+        source_type: SourceType,
+        body: impl IntoIterator<Item = Statement<'a>>,
+    ) -> Program<'a> {
+        let source = ast.allocator().alloc_str(&self.source);
+        let comments = ArenaVec::from_iter_in(self.comments, ast);
+        let body = ArenaVec::from_iter_in(body, ast);
+        Program::new(SPAN, source_type, source, comments, None, [], body, ast)
     }
 }
 

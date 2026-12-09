@@ -280,9 +280,9 @@ fn declarations_file<'a>(
     imports: impl IntoIterator<Item = Statement<'a>>,
     body: Vec<Statement<'a>>,
 ) -> File {
-    printer.comments.end(&format!("//# sourceMappingURL={MAP_FILE}"));
     let origins = mem::take(&mut printer.origins);
-    let text = Codegen::new().build(&printer.program(imports, body)).code;
+    let code = Codegen::new().build(&printer.program(imports, body)).code;
+    let text = format!("{code}//# sourceMappingURL={MAP_FILE}\n");
     File::Declarations { text, origins }
 }
 
