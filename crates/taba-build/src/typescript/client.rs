@@ -30,6 +30,7 @@ pub use self::error::WriteError;
 use super::{
     Comments, Declarations, Declaring, Origins, Printer,
     ts::{Ident, Ts},
+    unraw,
 };
 
 /// How taba marks its own scripts and declarations files.
@@ -170,7 +171,7 @@ impl Build {
         }
         let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types_file(&types))];
         for (module_path, procedures) in &modules {
-            let segments: Vec<_> = module_path.split("::").collect();
+            let segments: Vec<_> = module_path.split("::").map(unraw).collect();
             let mut dir = self.dir.clone();
             dir.extend(&segments);
             files.push((dir.join(SCRIPT_FILE), script(procedures)));

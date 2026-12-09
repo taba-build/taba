@@ -419,7 +419,7 @@ impl<'a> Printer<'a> {
 
     /// `declare namespace app.foo { ... }`, with a single Rust module's types.
     fn module(&mut self, types: &[&Named]) -> Option<Statement<'a>> {
-        let path: Vec<_> = types.first()?.module_path.split("::").collect();
+        let path: Vec<_> = types.first()?.module_path.split("::").map(unraw).collect();
         let (&name, inner) = path.split_first()?;
         let ast = self.ast;
         let declarations = types.iter().map(|named| match named.direction {
@@ -573,7 +573,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
     fn reference(&mut self, referenced: &Named, arguments: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
         let input = (referenced.direction == Direction::Input).then_some(INPUT);
-        let segments = referenced.module_path.split("::");
+        let segments = referenced.module_path.split("::").map(unraw);
         let path = segments.chain(iter::once(referenced.name)).chain(input);
         ts.qualified(TYPES, path, arguments.iter().map(|argument| self.ty(argument)))
     }
@@ -600,4 +600,9 @@ fn is_never(shape: &Shape) -> bool {
         Shape::Object(Object { rest: Rest::Parts(parts), .. }) => parts.iter().any(is_never),
         _ => false,
     }
+}
+
+/// Strip the raw identifier prefix.
+fn unraw(segment: &str) -> &str {
+    segment.strip_prefix("r#").unwrap_or(segment)
 }
