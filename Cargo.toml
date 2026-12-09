@@ -39,7 +39,7 @@ broken_intra_doc_links = "deny"
 
 [workspace.package]
 version = "0.0.2" # sync public facing crates only
-rust-version = "1.95"
+rust-version = "1.95" # must stay shared to keep pinned siblings resolving correctly
 edition = "2024"
 license = "Apache-2.0 OR MIT"
 authors = ["Chip Reed <chip@chip.sh>"]
