@@ -520,21 +520,20 @@ fn walk(directory: &Path) -> Result<BTreeMap<PathBuf, Found>, WriteError> {
 
         for entry in entries {
             let entry = entry.map_err(WriteError::pathed(&path))?;
-            let relative = relative.join(entry.file_name());
+            let name = entry.file_name();
+            let relative = relative.join(&name);
             let path = entry.path();
             let kind = entry.file_type().map_err(WriteError::pathed(&path))?;
+            let read = || fs::read(&path).map_err(WriteError::pathed(&path));
             if kind.is_dir() {
                 directories.push(relative.clone());
                 found.insert(relative, Found::Directory);
-            } else if kind.is_file() {
-                let contents = fs::read(&path).map_err(WriteError::pathed(&path))?;
-                if relative.ends_with(MAP_FILE) {
-                    maps.push((relative, contents));
-                } else if is_marked(&contents) {
-                    found.insert(relative, Found::Taba(contents));
-                } else {
-                    found.insert(relative, Found::Other);
-                }
+            } else if kind.is_file() && name == MAP_FILE {
+                maps.push((relative, read()?));
+            } else if kind.is_file() && (name == SCRIPT_FILE || name == DECLARATIONS_FILE) {
+                let contents = read()?;
+                let taba = is_marked(&contents);
+                found.insert(relative, if taba { Found::Taba(contents) } else { Found::Other });
             } else {
                 found.insert(relative, Found::Other);
             }
