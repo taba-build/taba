@@ -309,7 +309,7 @@ fn procedures() -> Procedures {
 }
 
 pub(crate) fn client() -> Build {
-    Build::new().package(procedures(), CLIENT)
+    Build::new(CLIENT).package(procedures())
 }
 
 /// Where [`client`] writes, from the repo root.
