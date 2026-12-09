@@ -25,12 +25,13 @@ use taba_rolldown::oxc::{
             Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, Declaration,
             Expression, FormalParameter, FormalParameterKind, FormalParameters, FunctionType,
             ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Statement,
-            StringLiteral, TSType, TSTypeAnnotation, TSTypeName, TSTypeParameterInstantiation,
-            VariableDeclarationKind, VariableDeclarator,
+            StringLiteral, TSImportTypeQualifier, TSType, TSTypeAnnotation, TSTypeName,
+            TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
+            VariableDeclarator,
         },
         builder::AstBuilder,
     },
-    codegen::Codegen,
+    codegen::{Codegen, Context, Gen},
     span::{SPAN, SourceType, Span},
     syntax::keyword::is_reserved_keyword,
 };
@@ -350,15 +351,21 @@ fn script(procedures: &[&procedure::Declaration]) -> File {
     let marker = comments.line(MARKER);
     let sessions: BTreeSet<_> = procedures.iter().map(|procedure| session(procedure)).collect();
     let import = import(&ast, marker, ImportOrExportKind::Value, sessions);
-    let callers = procedures.iter().map(|procedure| caller(&ast, procedure));
+    let callers: Vec<_> =
+        procedures.iter().map(|procedure| caller(&ast, &mut comments, procedure)).collect();
     let program = comments.program(&ast, SourceType::mjs(), iter::once(import).chain(callers));
     File::Script(Codegen::new().build(&program).code)
 }
 
 /// `export const buy = (request, options) => $call("game_types::shop::Buy", request, options);`
-fn caller<'a>(ast: &AstBuilder<'a>, procedure: &procedure::Declaration) -> Statement<'a> {
+fn caller<'a>(
+    ast: &AstBuilder<'a>,
+    comments: &mut Comments,
+    procedure: &procedure::Declaration,
+) -> Statement<'a> {
     let named = (procedure.named)();
     let function = ast.allocator().alloc_str(&function_name(named));
+    let span = comments.jsdoc(&[&format!("@type {{{}}}", declared(ast, function))]);
     let wire = ast.allocator().alloc_str(&named.path());
     let wire = Expression::new_string_literal(SPAN, wire, None, ast);
     let takes_request = takes_request(procedure);
@@ -384,7 +391,19 @@ fn caller<'a>(ast: &AstBuilder<'a>, procedure: &procedure::Declaration) -> State
     let constant = VariableDeclarator::new(SPAN, id, None, Some(arrow), false, ast);
     let kind = VariableDeclarationKind::Const;
     let constant = Declaration::new_variable_declaration(SPAN, kind, [constant], false, ast);
-    Statement::new_export_declaration(SPAN, constant, ast)
+    Statement::new_export_declaration(span, constant, ast)
+}
+
+/// `typeof import("./index.js").buy`, which TypeScript reads from the declarations file beside it.
+fn declared<'a>(ast: &AstBuilder<'a>, function: &'a str) -> String {
+    let specifier = ast.allocator().alloc_str(&format!("./{SCRIPT_FILE}"));
+    let source = StringLiteral::new(SPAN, specifier, None, ast);
+    let function = TSImportTypeQualifier::new_identifier(SPAN, function, ast);
+    let import =
+        TSTypeQueryExprName::new_ts_import_type(SPAN, source, None, Some(function), None, ast);
+    let mut codegen = Codegen::new();
+    TSType::new_ts_type_query(SPAN, import, None, ast).print(&mut codegen, Context::default());
+    codegen.into_source_text()
 }
 
 /// The `@taba-build/rpc` function that sends a procedure, and its name in a script.

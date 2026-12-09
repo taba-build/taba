@@ -6,13 +6,13 @@ export const SESSION = "__taba_session__";
 
 /** The page's half of a taba session. */
 export type Session = {
-  call: <T, E>(
+  call: <T, E = never>(
     name: string,
     request: serde_json.value.Value.Input,
     options?: CallOptions,
   ) => Promise<Result<T, E>>;
 
-  asyncIterator: <T, E>(
+  asyncIterator: <T, E = never>(
     name: string,
     request: serde_json.value.Value.Input,
     options: AsyncIteratorOptions,
