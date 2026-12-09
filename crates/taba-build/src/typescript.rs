@@ -5,8 +5,7 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
-    fmt::{self, Write},
-    iter,
+    fmt, iter,
     panic::Location,
 };
 
@@ -17,22 +16,19 @@ use taba::{
 use taba_rolldown::oxc::{
     allocator::{Allocator, GetAllocator, Vec as ArenaVec},
     ast::{
-        Comment, CommentContent, CommentKind, CommentPosition,
         ast::{
-            BindingIdentifier, CommentNewlines, Declaration, ExportSpecifier, IdentifierReference,
-            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Program, Statement,
-            StringLiteral, TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType,
-            TSTypeParameter, TSTypeParameterDeclaration,
+            BindingIdentifier, Declaration, ExportSpecifier, ImportDeclarationSpecifier,
+            ImportOrExportKind, ModuleExportName, Program, Statement, StringLiteral,
+            TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType, TSTypeParameter,
+            TSTypeParameterDeclaration,
         },
         builder::AstBuilder,
     },
-    ast_visit::{Visit, VisitMut},
     codegen::Codegen,
-    parser::Parser,
-    span::{SPAN, SourceType, Span},
+    span::{SPAN, SourceType},
 };
 
-use self::ts::{Ident, Ts};
+use self::ts::{Comments, Ident, Ts};
 
 #[cfg(feature = "test")]
 pub(crate) mod cases;
@@ -174,70 +170,9 @@ impl fmt::Display for Declarations {
         let allocator = Allocator::default();
         let ast = AstBuilder::new(&allocator);
         let mut printer = Printer::new(&ast);
-        let modules = self.modules(&mut printer);
         let import = printer.import_self();
+        let modules = self.modules(&mut printer);
         f.write_str(&Codegen::new().build(&printer.program([import], modules)).code)
-    }
-}
-
-/// The aliases in `used`, and every alias they need, from `prelude.d.ts`.
-///
-/// A linter flags a private alias that a `.ts` file never uses.
-fn prelude<'a>(allocator: &'a Allocator, used: &BTreeSet<Ident>) -> Vec<Statement<'a>> {
-    let source = include_str!("prelude.d.ts");
-    let mut program = Parser::new(allocator, source, SourceType::d_ts()).parse().program;
-    SpanZeroer.visit_program(&mut program);
-    let aliases = program.body;
-    let mut prelude = Prelude { aliases: &aliases, reached: BTreeSet::new() };
-    for &Ident(name) in used {
-        prelude.reach(name);
-    }
-    let reached = prelude.reached;
-    aliases
-        .into_iter()
-        .filter(|alias| alias_name(alias).is_some_and(|name| reached.contains(name)))
-        .collect()
-}
-
-/// Puts every span at [`SPAN`], where no [comment](Comments) is attached.
-struct SpanZeroer;
-
-impl VisitMut<'_> for SpanZeroer {
-    fn visit_span(&mut self, it: &mut Span) {
-        *it = SPAN;
-    }
-}
-
-/// The prelude's aliases, and the ones a file reaches.
-struct Prelude<'p, 'a> {
-    aliases: &'p [Statement<'a>],
-    reached: BTreeSet<&'a str>,
-}
-
-impl<'a> Prelude<'_, 'a> {
-    /// Reaches the alias called `name`, if there is one, then each alias it names.
-    fn reach(&mut self, name: &'a str) {
-        let aliases = self.aliases;
-        let alias = aliases.iter().find(|alias| alias_name(alias) == Some(name));
-        if let Some(alias) = alias
-            && self.reached.insert(name)
-        {
-            self.visit_statement(alias);
-        }
-    }
-}
-
-impl<'a> Visit<'a> for Prelude<'_, 'a> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.reach(it.name.as_str());
-    }
-}
-
-/// The name `statement` declares, if it's a type alias.
-fn alias_name<'a>(statement: &Statement<'a>) -> Option<&'a str> {
-    match statement {
-        Statement::TSTypeAliasDeclaration(alias) => Some(alias.id.name.as_str()),
-        _ => None,
     }
 }
 
@@ -250,89 +185,6 @@ fn export_types<'a>(ast: &AstBuilder<'a>, namespaces: &BTreeSet<&'static str>) -
     });
     let specifiers = ArenaVec::from_iter_in(specifiers, ast);
     Statement::new_export_named_declaration(SPAN, specifiers, ImportOrExportKind::Type, ast)
-}
-
-/// The program's source text, written only to hold its comments.
-///
-/// Oxc prints each comment from this text, before the node starting at its `attached_to`.
-#[derive(Default)]
-struct Comments {
-    source: String,
-    comments: Vec<Comment>,
-}
-
-impl Comments {
-    /// The span of a node led by the doc comment `docs`.
-    fn jsdoc(&mut self, docs: &[&str]) -> Span {
-        let text = text(docs);
-        let kind = match &text {
-            text if text.is_empty() => return SPAN,
-            text if text.contains('\n') => CommentKind::MultiLineBlock,
-            _ => CommentKind::SingleLineBlock,
-        };
-        let start = self.source.len() as u32;
-        self.source.push_str(&jsdoc(&text).to_string());
-        let end = self.source.len() as u32;
-        self.comments.push(Comment {
-            span: Span::new(start, end),
-            attached_to: end,
-            kind,
-            position: CommentPosition::Leading,
-            newlines: CommentNewlines::Trailing,
-            content: CommentContent::Jsdoc,
-        });
-        Span::empty(end)
-    }
-
-    /// A program of `body`, with these comments.
-    fn program<'a>(
-        self,
-        ast: &AstBuilder<'a>,
-        source_type: SourceType,
-        body: impl IntoIterator<Item = Statement<'a>>,
-    ) -> Program<'a> {
-        let source = ast.allocator().alloc_str(&self.source);
-        let comments = ArenaVec::from_iter_in(self.comments, ast);
-        let body = ArenaVec::from_iter_in(body, ast);
-        Program::new(SPAN, source_type, source, comments, None, [], body, ast)
-    }
-}
-
-/// A doc comment's text from its `#[doc]` values.
-///
-/// Only strip the first space, otherwise we mess with code block indentations.
-fn text(docs: &[&str]) -> String {
-    let lines: Vec<_> = docs.iter().map(|line| line.strip_prefix(' ').unwrap_or(line)).collect();
-    lines.join("\n").trim().to_owned()
-}
-
-fn jsdoc(text: &str) -> impl fmt::Display {
-    fmt::from_fn(move |f| {
-        if !text.contains('\n') {
-            return write!(f, "/** {} */", escaped(text));
-        }
-        f.write_str("/**\n")?;
-        for line in text.lines() {
-            match line {
-                "" => f.write_str(" *\n")?,
-                line => writeln!(f, " * {}", escaped(line))?,
-            }
-        }
-        f.write_str(" */")
-    })
-}
-
-/// `text` with a backslash inside each `*/`, which would end the comment.
-fn escaped(text: &str) -> impl fmt::Display {
-    fmt::from_fn(move |f| {
-        let mut last = 0;
-        for (index, _) in text.match_indices("*/") {
-            f.write_str(&text[last..=index])?;
-            f.write_char('\\')?;
-            last = index + 1;
-        }
-        f.write_str(&text[last..])
-    })
 }
 
 /// A declarations file as it's built, and what every declaration in it shares.
@@ -367,11 +219,11 @@ impl<'a> Printer<'a> {
         imports: impl IntoIterator<Item = Statement<'a>>,
         body: Vec<Statement<'a>>,
     ) -> Program<'a> {
-        let ast = self.ast;
-        let prelude = prelude(ast.allocator(), &self.prelude);
-        let exports = (!self.exports.is_empty()).then(|| export_types(ast, &self.exports));
+        let ts = self.ts;
+        let prelude = ts.prelude(&self.prelude);
+        let exports = (!self.exports.is_empty()).then(|| export_types(self.ast, &self.exports));
         let statements = imports.into_iter().chain(prelude).chain(body).chain(exports);
-        self.comments.program(ast, SourceType::d_ts(), statements)
+        ts.program(SourceType::d_ts(), self.comments, statements)
     }
 
     /// `import type * as $ from "./taba.js";`, the file importing itself.

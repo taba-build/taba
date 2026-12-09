@@ -28,8 +28,8 @@ use taba_rolldown::oxc::{
 use self::error::Refusal;
 pub use self::error::WriteError;
 use super::{
-    Comments, Declarations, Declaring, Origins, Printer,
-    ts::{Ident, Ts},
+    Declarations, Declaring, Origins, Printer,
+    ts::{Comments, Ident, Ts},
     unraw,
 };
 
@@ -252,8 +252,8 @@ fn types_file(types: &Declarations) -> File {
     let allocator = Allocator::default();
     let ast = AstBuilder::new(&allocator);
     let mut printer = Printer::new(&ast);
-    let body = types.modules(&mut printer);
     let import = printer.import_types(&format!("./{SCRIPT_FILE}"));
+    let body = types.modules(&mut printer);
     declarations_file(printer, [import], body)
 }
 
@@ -339,7 +339,7 @@ fn script(procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     for (&function, procedure) in procedures {
         body.push(caller(ts, &mut comments, function, procedure));
     }
-    let program = comments.program(&ast, SourceType::mjs(), body);
+    let program = ts.program(SourceType::mjs(), comments, body);
     File::Script(Codegen::new().build(&program).code)
 }
 

@@ -1,21 +1,29 @@
 //! TypeScript syntax, one method per form.
 
+use std::{
+    collections::BTreeSet,
+    fmt::{self, Write},
+};
+
 use taba::__private::typescript::Optionality;
 use taba_rolldown::oxc::{
     allocator::{GetAllocator, Vec as ArenaVec},
     ast::{
+        Comment, CommentContent, CommentKind, CommentPosition,
         ast::{
-            Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, Declaration,
-            Expression, FormalParameter, FormalParameterKind, FormalParameters, FunctionType,
-            IdentifierName, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
-            PropertyKey, Statement, StringLiteral, TSImportTypeQualifier, TSIndexSignatureName,
-            TSLiteral, TSSignature, TSTupleElement, TSType, TSTypeAnnotation, TSTypeName,
-            TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
-            VariableDeclarator,
+            Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, CommentNewlines,
+            Declaration, Expression, FormalParameter, FormalParameterKind, FormalParameters,
+            FunctionType, IdentifierName, IdentifierReference, ImportDeclarationSpecifier,
+            ImportOrExportKind, ModuleExportName, Program, PropertyKey, Statement, StringLiteral,
+            TSImportTypeQualifier, TSIndexSignatureName, TSLiteral, TSSignature, TSTupleElement,
+            TSType, TSTypeAnnotation, TSTypeName, TSTypeParameterInstantiation,
+            TSTypeQueryExprName, VariableDeclarationKind, VariableDeclarator,
         },
         builder::AstBuilder,
     },
-    span::{SPAN, Span},
+    ast_visit::{Visit, VisitMut},
+    parser::Parser,
+    span::{SPAN, SourceType, Span},
     syntax::{identifier::is_identifier_name_patched, keyword::is_reserved_keyword},
 };
 
@@ -44,6 +52,39 @@ pub(super) struct Ts<'a> {
 impl<'a> Ts<'a> {
     pub(super) fn new(ast: &'a AstBuilder<'a>) -> Self {
         Self { ast }
+    }
+
+    /// `body`, with the JSDoc in `comments`.
+    pub(super) fn program(
+        self,
+        source_type: SourceType,
+        comments: Comments,
+        body: impl IntoIterator<Item = Statement<'a>>,
+    ) -> Program<'a> {
+        let source = self.text(&comments.source);
+        let comments = ArenaVec::from_iter_in(comments.comments, self.ast);
+        let body = ArenaVec::from_iter_in(body, self.ast);
+        Program::new(SPAN, source_type, source, comments, None, [], body, self.ast)
+    }
+
+    /// The aliases in `used`, and every alias they need, from `prelude.d.ts`.
+    ///
+    /// A linter flags a private alias that a `.ts` file never uses.
+    pub(super) fn prelude(self, used: &BTreeSet<Ident>) -> Vec<Statement<'a>> {
+        let allocator = self.ast.allocator();
+        let source = include_str!("../prelude.d.ts");
+        let mut program = Parser::new(allocator, source, SourceType::d_ts()).parse().program;
+        SpanZeroer.visit_program(&mut program);
+        let aliases = program.body;
+        let mut prelude = Prelude { aliases: &aliases, reached: BTreeSet::new() };
+        for &Ident(name) in used {
+            prelude.reach(name);
+        }
+        let reached = prelude.reached;
+        aliases
+            .into_iter()
+            .filter(|alias| alias_name(alias).is_some_and(|name| reached.contains(name)))
+            .collect()
     }
 
     /// `import { specifiers } from "source";`
@@ -323,6 +364,120 @@ impl<'a> Ts<'a> {
     fn text(self, text: &str) -> &'a str {
         self.ast.allocator().alloc_str(text)
     }
+}
+
+/// Drops the offsets parsed nodes keep from their source.
+///
+/// Every offset in a program points into its [`Comments`], which oxc reads to place each comment.
+struct SpanZeroer;
+
+impl VisitMut<'_> for SpanZeroer {
+    fn visit_span(&mut self, it: &mut Span) {
+        *it = SPAN;
+    }
+}
+
+/// The prelude's aliases, and the ones a file reaches.
+struct Prelude<'p, 'a> {
+    aliases: &'p [Statement<'a>],
+    reached: BTreeSet<&'a str>,
+}
+
+impl<'a> Prelude<'_, 'a> {
+    /// Reaches the alias called `name`, if there is one, then each alias it names.
+    fn reach(&mut self, name: &'a str) {
+        let aliases = self.aliases;
+        let alias = aliases.iter().find(|alias| alias_name(alias) == Some(name));
+        if let Some(alias) = alias
+            && self.reached.insert(name)
+        {
+            self.visit_statement(alias);
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Prelude<'_, 'a> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.reach(it.name.as_str());
+    }
+}
+
+/// The name `statement` declares, if it's a type alias.
+fn alias_name<'a>(statement: &Statement<'a>) -> Option<&'a str> {
+    match statement {
+        Statement::TSTypeAliasDeclaration(alias) => Some(alias.id.name.as_str()),
+        _ => None,
+    }
+}
+
+/// The program's source text, written only to hold its comments.
+///
+/// Oxc prints each comment from this text, before the node starting at its `attached_to`.
+#[derive(Default)]
+pub(super) struct Comments {
+    source: String,
+    comments: Vec<Comment>,
+}
+
+impl Comments {
+    /// The span of a node led by the doc comment `docs`.
+    pub(super) fn jsdoc(&mut self, docs: &[&str]) -> Span {
+        let text = text(docs);
+        let kind = match &text {
+            text if text.is_empty() => return SPAN,
+            text if text.contains('\n') => CommentKind::MultiLineBlock,
+            _ => CommentKind::SingleLineBlock,
+        };
+        let start = self.source.len() as u32;
+        self.source.push_str(&jsdoc(&text).to_string());
+        let end = self.source.len() as u32;
+        self.comments.push(Comment {
+            span: Span::new(start, end),
+            attached_to: end,
+            kind,
+            position: CommentPosition::Leading,
+            newlines: CommentNewlines::Trailing,
+            content: CommentContent::Jsdoc,
+        });
+        Span::empty(end)
+    }
+}
+
+/// A doc comment's text from its `#[doc]` values.
+///
+/// Only strip the first space, otherwise we mess with code block indentations.
+fn text(docs: &[&str]) -> String {
+    let lines: Vec<_> = docs.iter().map(|line| line.strip_prefix(' ').unwrap_or(line)).collect();
+    lines.join("\n").trim().to_owned()
+}
+
+fn jsdoc(text: &str) -> impl fmt::Display {
+    fmt::from_fn(move |f| {
+        if !text.contains('\n') {
+            return write!(f, "/** {} */", escaped(text));
+        }
+        f.write_str("/**\n")?;
+        for line in text.lines() {
+            match line {
+                "" => f.write_str(" *\n")?,
+                line => writeln!(f, " * {}", escaped(line))?,
+            }
+        }
+        f.write_str(" */")
+    })
+}
+
+/// `text` with a backslash inside each `*/`, which would end the comment.
+fn escaped(text: &str) -> impl fmt::Display {
+    fmt::from_fn(move |f| {
+        let mut last = 0;
+        for (index, _) in text.match_indices("*/") {
+            f.write_str(&text[last..=index])?;
+            f.write_char('\\')?;
+            last = index + 1;
+        }
+        f.write_str(&text[last..])
+    })
 }
 
 #[cfg(test)]
