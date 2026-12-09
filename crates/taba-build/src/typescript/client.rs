@@ -589,16 +589,16 @@ fn plan(
             }
 
             _ => {
-                match names.get(&lowercase(path)) {
-                    // any casing difference is in a directory above, which gets its own refusal
-                    Some(&wanted) if wanted.file_name() == path.file_name() => {
-                        refusals.insert(Refusal::Unmarked(path.to_path_buf()));
-                    }
-                    Some(&wanted) => {
+                match (found, names.get(&lowercase(path))) {
+                    (_, Some(&wanted)) if wanted.file_name() != path.file_name() => {
                         let wanted = wanted.to_path_buf();
                         refusals.insert(Refusal::Casing { found: path.to_path_buf(), wanted });
                     }
-                    None => {}
+                    (Found::Directory, Some(&wanted)) if directories.contains(wanted) => {}
+                    (_, Some(_)) => {
+                        refusals.insert(Refusal::Unmarked(path.to_path_buf()));
+                    }
+                    (_, None) => {}
                 }
                 true
             }
