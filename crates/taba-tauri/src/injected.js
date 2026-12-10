@@ -102,23 +102,7 @@
     waiters.delete(id);
     return waiter;
   }
-  async function call(name, request, { signal } = {}) {
-    signal?.throwIfAborted();
-    const id = nextId++;
-    const cancel = () => {
-      take(calls, id)?.reject(signal?.reason);
-      queue({
-        kind: "Cancel",
-        value: id,
-      });
-    };
-    signal?.addEventListener("abort", cancel);
-    const answer = await wait(calls, {
-      kind: "Call",
-      value: [id, name, request],
-    }).finally(() => {
-      signal?.removeEventListener("abort", cancel);
-    });
+  function result(answer) {
     switch (answer.kind) {
       case "Value":
         return {
@@ -133,6 +117,26 @@
       case "Reject":
         throw answer.value;
     }
+  }
+  async function call(name, request, { signal } = {}) {
+    signal?.throwIfAborted();
+    const id = nextId++;
+    const cancel = () => {
+      take(calls, id)?.reject(signal?.reason);
+      queue({
+        kind: "Cancel",
+        value: id,
+      });
+    };
+    signal?.addEventListener("abort", cancel);
+    return result(
+      await wait(calls, {
+        kind: "Call",
+        value: [id, name, request],
+      }).finally(() => {
+        signal?.removeEventListener("abort", cancel);
+      }),
+    );
   }
   async function* asyncIterator(name, request, { signal }) {
     signal.throwIfAborted();
@@ -159,22 +163,7 @@
         });
         running = answer?.kind === "Value";
         if (answer === null) return;
-        switch (answer.kind) {
-          case "Value":
-            yield {
-              ok: true,
-              value: answer.value,
-            };
-            break;
-          case "Error":
-            yield {
-              ok: false,
-              error: answer.value,
-            };
-            break;
-          case "Reject":
-            throw answer.value;
-        }
+        yield result(answer);
       }
     } finally {
       signal.removeEventListener("abort", cancel);

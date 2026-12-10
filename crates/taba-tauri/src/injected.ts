@@ -102,6 +102,17 @@ function take<T>(waiters: Waiters<T>, id: number): Waiter<T> | undefined {
   return waiter;
 }
 
+function result<T, E>(answer: Answer): Result<T, E> {
+  switch (answer.kind) {
+    case "Value":
+      return { ok: true, value: answer.value } as Result<T, E>;
+    case "Error":
+      return { ok: false, error: answer.value } as Result<T, E>;
+    case "Reject":
+      throw answer.value;
+  }
+}
+
 async function call<T, E>(
   name: string,
   request: serde_json.value.Value.Input,
@@ -120,14 +131,7 @@ async function call<T, E>(
     signal?.removeEventListener("abort", cancel);
   });
 
-  switch (answer.kind) {
-    case "Value":
-      return { ok: true, value: answer.value } as Result<T, E>;
-    case "Error":
-      return { ok: false, error: answer.value } as Result<T, E>;
-    case "Reject":
-      throw answer.value;
-  }
+  return result(answer);
 }
 
 async function* asyncIterator<T, E>(
@@ -154,16 +158,7 @@ async function* asyncIterator<T, E>(
       const answer = await wait(iterators, { kind: "Next", value: id });
       running = answer?.kind === "Value"; // any other answer is the last
       if (answer === null) return;
-      switch (answer.kind) {
-        case "Value":
-          yield { ok: true, value: answer.value } as Result<T, E>;
-          break;
-        case "Error":
-          yield { ok: false, error: answer.value } as Result<T, E>;
-          break;
-        case "Reject":
-          throw answer.value;
-      }
+      yield result(answer);
     }
   } finally {
     signal.removeEventListener("abort", cancel);
