@@ -6,7 +6,15 @@ export type Result<T, E> =
   | { ok: true; value: T }
   | ([E] extends [never] ? never : { ok: false; error: E });
 
-export type Rejection = taba.rpc.wire.Rejection;
+/** Thrown when taba rejects a request. */
+export interface Rejection extends Error {
+  name: "Rejection";
+  kind: taba.rpc.wire.Rejection["kind"];
+}
+
+export function isRejection(error: unknown): error is Rejection {
+  return error instanceof Error && error.name === "Rejection";
+}
 
 export interface CallOptions {
   /** Cancels the call. */

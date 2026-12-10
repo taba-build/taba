@@ -102,6 +102,13 @@
     waiters.delete(id);
     return waiter;
   }
+  function rejection({ kind, value }) {
+    return Object.assign(new Error(value), {
+      name: "Rejection",
+      kind,
+    });
+  }
+  /** Called after the request's `await`, so a rejection's stack shows the caller, not `polls`. */
   function result(answer) {
     switch (answer.kind) {
       case "Value":
@@ -115,7 +122,7 @@
           error: answer.value,
         };
       case "Reject":
-        throw answer.value;
+        throw rejection(answer.value);
     }
   }
   async function call(name, request, { signal } = {}) {

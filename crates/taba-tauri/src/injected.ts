@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { AsyncIteratorOptions, CallOptions, Result } from "#rpc/index.js";
+import type { AsyncIteratorOptions, CallOptions, Rejection, Result } from "#rpc/index.js";
 import { SESSION, type Session } from "#rpc/session.js";
 import type { serde_json, taba } from "#rpc/taba/index.js";
 
@@ -102,6 +102,11 @@ function take<T>(waiters: Waiters<T>, id: number): Waiter<T> | undefined {
   return waiter;
 }
 
+function rejection({ kind, value }: taba.rpc.wire.Rejection): Rejection {
+  return Object.assign(new Error(value), { name: "Rejection" as const, kind });
+}
+
+/** Called after the request's `await`, so a rejection's stack shows the caller, not `polls`. */
 function result<T, E>(answer: Answer): Result<T, E> {
   switch (answer.kind) {
     case "Value":
@@ -109,7 +114,7 @@ function result<T, E>(answer: Answer): Result<T, E> {
     case "Error":
       return { ok: false, error: answer.value } as Result<T, E>;
     case "Reject":
-      throw answer.value;
+      throw rejection(answer.value);
   }
 }
 
