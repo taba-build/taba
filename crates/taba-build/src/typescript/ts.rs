@@ -7,7 +7,7 @@ use std::{
 
 use taba::__private::typescript::Optionality;
 use taba_rolldown::oxc::{
-    allocator::{GetAllocator, Vec as ArenaVec},
+    allocator::{Allocator, GetAllocator, Vec as ArenaVec},
     ast::{
         Comment, CommentContent, CommentKind, CommentPosition,
         ast::{
@@ -52,8 +52,8 @@ pub(super) struct Ts<'a> {
 }
 
 impl<'a> Ts<'a> {
-    pub(super) fn new(ast: &'a AstBuilder<'a>) -> Self {
-        Self { ast }
+    pub(super) fn new(allocator: &'a Allocator) -> Self {
+        Self { ast: allocator.alloc(AstBuilder::new(allocator)) }
     }
 
     /// `body`, with the JSDoc in `comments`.

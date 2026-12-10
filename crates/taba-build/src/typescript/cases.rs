@@ -10,7 +10,6 @@ use taba::{
 };
 use taba_rolldown::oxc::{
     allocator::Allocator,
-    ast::builder::AstBuilder,
     codegen::{Codegen, Context, Gen},
 };
 
@@ -66,8 +65,7 @@ impl Cases {
 impl fmt::Display for Cases {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let allocator = Allocator::default();
-        let ast = AstBuilder::new(&allocator);
-        let printer = Printer::new(&ast);
+        let printer = Printer::new(&allocator);
         let import = printer.import_self();
         f.write_str(&Codegen::new().build(&printer.program([import], Vec::new())).code)?;
 
@@ -108,8 +106,7 @@ fn named(shape: &Shape) -> &'static Named {
 /// `$.app.foo.Bar`, the declaration `shape` refers to.
 fn declared(shape: &Shape) -> String {
     let allocator = Allocator::default();
-    let ast = AstBuilder::new(&allocator);
-    let mut printer = Printer::new(&ast);
+    let mut printer = Printer::new(&allocator);
     let mut codegen = Codegen::new();
     Declaring::new(&mut printer, named(shape)).ty(shape).print(&mut codegen, Context::default());
     codegen.into_source_text()

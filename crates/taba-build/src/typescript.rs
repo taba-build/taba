@@ -15,10 +15,7 @@ use taba::{
 };
 use taba_rolldown::oxc::{
     allocator::Allocator,
-    ast::{
-        ast::{Program, Statement, TSType},
-        builder::AstBuilder,
-    },
+    ast::ast::{Program, Statement, TSType},
     codegen::Codegen,
     span::{SPAN, SourceType},
 };
@@ -163,8 +160,7 @@ impl Declarations {
 impl fmt::Display for Declarations {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let allocator = Allocator::default();
-        let ast = AstBuilder::new(&allocator);
-        let mut printer = Printer::new(&ast);
+        let mut printer = Printer::new(&allocator);
         let import = printer.import_self();
         let modules = self.modules(&mut printer);
         f.write_str(&Codegen::new().build(&printer.program([import], modules)).code)
@@ -185,9 +181,9 @@ struct Printer<'a> {
 }
 
 impl<'a> Printer<'a> {
-    fn new(ast: &'a AstBuilder<'a>) -> Self {
+    fn new(allocator: &'a Allocator) -> Self {
         Self {
-            ts: Ts::new(ast),
+            ts: Ts::new(allocator),
             comments: Comments::default(),
             origins: Origins::new(),
             prelude: BTreeSet::new(),

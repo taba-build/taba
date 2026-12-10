@@ -20,7 +20,7 @@ use taba::{
 };
 use taba_rolldown::oxc::{
     allocator::Allocator,
-    ast::{ast::Statement, builder::AstBuilder},
+    ast::ast::Statement,
     codegen::{Codegen, Context, Gen},
     span::SourceType,
 };
@@ -250,8 +250,7 @@ fn takes_request(procedure: &procedure::Declaration) -> bool {
 /// The client's `index.d.ts`, declaring every type in `types`.
 fn types_file(types: &Declarations) -> File {
     let allocator = Allocator::default();
-    let ast = AstBuilder::new(&allocator);
-    let mut printer = Printer::new(&ast);
+    let mut printer = Printer::new(&allocator);
     let import = printer.import_types(&format!("./{SCRIPT_FILE}"));
     let body = types.modules(&mut printer);
     declarations_file(printer, [import], body)
@@ -260,8 +259,7 @@ fn types_file(types: &Declarations) -> File {
 /// A module's `index.d.ts`, declaring each of `procedures` against the types at `specifier`.
 fn functions_file(specifier: &str, procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
-    let ast = AstBuilder::new(&allocator);
-    let mut printer = Printer::new(&ast);
+    let mut printer = Printer::new(&allocator);
     let ts = printer.ts;
     let interfaces = procedures.values().map(|procedure| options(procedure));
     let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
@@ -330,8 +328,7 @@ fn signature<'a>(
 /// A module's `index.js`, a function calling each of `procedures` through `@taba-build/rpc`.
 fn script(procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
-    let ast = AstBuilder::new(&allocator);
-    let ts = Ts::new(&ast);
+    let ts = Ts::new(&allocator);
     let mut comments = Comments::default();
     let sessions: BTreeSet<_> = procedures.values().map(|procedure| session(procedure)).collect();
     let sessions = sessions.into_iter().map(|(imported, local)| ts.specifier(imported, local));
