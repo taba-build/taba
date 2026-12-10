@@ -116,8 +116,14 @@ impl<'a> Ts<'a> {
     }
 
     /// `imported as local`
-    pub(super) fn specifier(self, imported: Ident, local: Ident) -> ImportDeclarationSpecifier<'a> {
-        let imported = ModuleExportName::new_identifier_name(SPAN, imported.0, self.ast);
+    ///
+    /// An `imported` that isn't an identifier prints quoted.
+    pub(super) fn specifier(self, imported: &str, local: Ident) -> ImportDeclarationSpecifier<'a> {
+        let imported = self.text(imported);
+        let imported = match is_identifier_name_patched(imported) {
+            true => ModuleExportName::new_identifier_name(SPAN, imported, self.ast),
+            false => ModuleExportName::new_string_literal(SPAN, imported, None, self.ast),
+        };
         let local = BindingIdentifier::new(SPAN, local.0, self.ast);
         let kind = ImportOrExportKind::Value;
         ImportDeclarationSpecifier::new_import_specifier(SPAN, imported, local, kind, self.ast)
@@ -274,6 +280,12 @@ impl<'a> Ts<'a> {
     ) -> Expression<'a> {
         let arguments = ArenaVec::from_iter_in(arguments.into_iter().map(Argument::from), self.ast);
         Expression::new_call_expression(SPAN, callee, None, arguments, false, self.ast)
+    }
+
+    /// `object.property`
+    pub(super) fn member(self, object: Expression<'a>, property: Ident) -> Expression<'a> {
+        let property = IdentifierName::new(SPAN, property.0, self.ast);
+        Expression::new_static_member_expression(SPAN, object, property, false, self.ast)
     }
 
     /// `name`

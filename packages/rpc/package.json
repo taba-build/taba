@@ -20,7 +20,8 @@
     "#taba/*": "./src/taba/*"
   },
   "exports": {
-    ".": "./dist/index.js"
+    ".": "./dist/index.js",
+    "./__private/0.0.2": "./dist/__private.js"
   },
   "scripts": {
     "build": "rm -rf dist && tsc",

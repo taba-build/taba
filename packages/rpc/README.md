@@ -1,33 +1,29 @@
 # @taba-build/rpc
 
-The TypeScript side of [Taba](https://github.com/taba-build/taba)'s RPC. It calls a Rust app's
-procedures by name.
+The TypeScript side of [Taba](https://github.com/taba-build/taba)'s RPC.
+[`taba-build`](https://crates.io/crates/taba-build) writes a client that calls a Rust app's
+procedures through it.
 
 ```sh
 pnpm add @taba-build/rpc
 ```
 
 ```ts
-import { asyncIterator, call } from "@taba-build/rpc";
+import { addTodo, completeTodo, watchTodos } from "./bindings/app";
 
-const { value: drills } = await call<number, never>("game::Buy", { generator: "Drill" });
+const { value: todo } = await addTodo({ title: "ship docs" });
+console.log(todo);
 
-const sold = await call<number, string>("game::Sell", { price: 40 });
-if (sold.ok) console.log(sold.value);
+const completed = await completeTodo({ title: "ship docs" });
+if (completed.ok) console.log(completed.value);
 
-const controller = new AbortController();
-const ores = asyncIterator<number, never>("game::Ore", null, { signal: controller.signal });
-for await (const { value: ore } of ores) {
-  console.log(ore);
-}
-
-const prices = asyncIterator<number, string>("game::Prices", null, { signal: controller.signal });
-for await (const price of prices) {
-  if (price.ok) console.log(price.value);
+const watching = new AbortController();
+for await (const { value: changed } of watchTodos({ signal: watching.signal })) {
+  console.log(changed.title);
 }
 ```
 
-Each answer is a `Result`. A `never` error erases `ok: false`.
+Each procedure resolves to a `Result`. A `never` error erases `ok: false`.
 
 ```ts
 export type Result<T, E> =

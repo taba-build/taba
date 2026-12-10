@@ -51,6 +51,9 @@ const RPC: &str = "@taba-build/rpc";
 /// The name a declarations file imports `@taba-build/rpc`'s `Result` as.
 const RESULT: Ident = Ident("$Result");
 
+/// The name a script imports `@taba-build/rpc`'s private export as.
+const PRIVATE: Ident = Ident("$private");
+
 /// One of a client's files, before `transform`.
 enum File {
     /// An `index.js`.
@@ -289,7 +292,7 @@ fn functions_file(specifier: &str, procedures: &BTreeMap<Ident, &procedure::Decl
     let ts = printer.ts;
     let interfaces = procedures.values().map(|procedure| options(procedure));
     let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
-    let names = names.into_iter().map(|(imported, local)| ts.specifier(imported, local));
+    let names = names.into_iter().map(|(imported, local)| ts.specifier(imported.0, local));
     let imports = [printer.import_types(specifier), ts.import_type(names, RPC)];
     let body = procedures
         .iter()
@@ -356,9 +359,10 @@ fn script(procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
     let ts = Ts::new(&allocator);
     let mut comments = Comments::default();
-    let sessions: BTreeSet<_> = procedures.values().map(|procedure| session(procedure)).collect();
-    let sessions = sessions.into_iter().map(|(imported, local)| ts.specifier(imported, local));
-    let mut body = vec![ts.import(sessions, RPC)];
+    let name = "private: not bound by semver, breaks every release. on purpose.";
+    // taba-build's version, so a package from another release fails to resolve
+    let specifier = format!("{RPC}/__private/{}", env!("CARGO_PKG_VERSION"));
+    let mut body = vec![ts.import([ts.specifier(name, PRIVATE)], &specifier)];
     for (&function, procedure) in procedures {
         body.push(caller(ts, &mut comments, function, procedure));
     }
@@ -366,7 +370,7 @@ fn script(procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     File::Script(Codegen::new().build(&program).code)
 }
 
-/// `export const buy = (request, options) => $call("game_types::shop::Buy", request, options);`
+/// `export const buy = (request, options) => $private.session().call("game::Buy", request, options);`
 fn caller<'a>(
     ts: Ts<'a>,
     comments: &mut Comments,
@@ -379,9 +383,15 @@ fn caller<'a>(
     let options = Ident("options");
     let sent = if takes_request { ts.name(request) } else { ts.null_literal() };
     let wire = ts.string_literal(&(procedure.named)().path());
-    let (_, local) = session(procedure);
-    let call = ts.call(ts.name(local), [wire, sent, ts.name(options)]);
+    let method = match procedure.reply {
+        ReplyShape::Once(_) => Ident("call"),
+        ReplyShape::AsyncIter(_) => Ident("asyncIterator"),
+    };
+
+    let session = ts.call(ts.member(ts.name(PRIVATE), Ident("session")), []);
+    let call = ts.call(ts.member(session, method), [wire, sent, ts.name(options)]);
     let parameters = takes_request.then_some(request).into_iter().chain([options]);
+
     ts.export(span, ts.constant(function, ts.arrow(parameters, call)))
 }
 
@@ -391,14 +401,6 @@ fn declared(ts: Ts<'_>, function: Ident) -> String {
     let declared = ts.typeof_import(&format!("./{SCRIPT_FILE}"), function);
     declared.print(&mut codegen, Context::default());
     codegen.into_source_text()
-}
-
-/// The `@taba-build/rpc` function that sends a procedure, and its name in a script.
-fn session(procedure: &procedure::Declaration) -> (Ident, Ident) {
-    match procedure.reply {
-        ReplyShape::Once(_) => (Ident("call"), Ident("$call")),
-        ReplyShape::AsyncIter(_) => (Ident("asyncIterator"), Ident("$asyncIterator")),
-    }
 }
 
 /// The `@taba-build/rpc` interface a procedure's options take, and its name in a declarations file.

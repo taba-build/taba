@@ -1,4 +1,3 @@
-import { session, type Session } from "./session.js";
 import type { taba } from "#taba/index.js";
 
 /** What a procedure resolves to. A `never` error erases `ok: false`. */
@@ -25,10 +24,3 @@ export interface AsyncIteratorOptions {
   /** Ends the iterator, even while a `for await` is stuck waiting on Rust. */
   signal: AbortSignal;
 }
-
-/** Calls the procedure `name`. */
-export const call: Session["call"] = (...args) => session().call(...args);
-
-/** Returns an async iterator over the procedure `name`. */
-export const asyncIterator: Session["asyncIterator"] = (...args) =>
-  session().asyncIterator(...args);
