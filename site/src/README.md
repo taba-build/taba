@@ -3,7 +3,7 @@
 {{#include ../../README.md:pitch}}
 
 Taba parses serde attributes with serde's own parser, and `serde_json` does every read and write.
-TypeScript names each type by its Rust path, so `crate::Todo` is `crate.Todo` and
+TypeScript names each type by its Rust path, so `app::Todo` is `app.Todo` and
 `serde_json::value::Value` is `serde_json.value.Value`.
 
 A serde type, as TypeScript sees it:
@@ -26,10 +26,10 @@ struct Todo {
 `Todo` is what [`serde_json`] writes, and `Todo.Input` is what it reads:
 
 ```ts
-import type { crate } from "./taba";
+import type { app } from "./bindings";
 
-const todo: crate.Todo = { title: "ship docs", done: false, note: null };
-const newTodo: crate.Todo.Input = { title: "ship docs" };
+const todo: app.Todo = { title: "ship docs", done: false, note: null };
+const newTodo: app.Todo.Input = { title: "ship docs" };
 ```
 
 ## RPC
@@ -53,7 +53,7 @@ impl Procedure for AddTodo {
 Taba generates a TypeScript function for it:
 
 ```ts
-import { addTodo } from "./bindings";
+import { addTodo } from "./bindings/app";
 
 const { value: todo } = await addTodo({ title: "ship docs" });
 ```
