@@ -1,11 +1,6 @@
 //! Procedure router, how an app attaches handlers to procedures.
 
-use alloc::{
-    boxed::Box,
-    collections::BTreeMap,
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 use core::{fmt, future::ready};
 
 use futures_util::{FutureExt, Stream, StreamExt, stream};
@@ -13,7 +8,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::value::{RawValue, to_raw_value};
 
 use self::sealed::Erased;
-use super::wire::Answer;
+use super::wire::{Answer, Rejection};
 use crate::{AsyncIter, IntoReply, Once, Procedure, Procedures};
 
 /// A [`Router`] being assembled.
@@ -153,7 +148,7 @@ impl Router {
     pub(crate) async fn call(&self, name: &str, request: &RawValue) -> Answer {
         match self.handlers.get(name) {
             Some(Erased::Call(call)) => call(request).await,
-            _ => Answer::unknown(name.to_string()),
+            handler => unknown(name, handler),
         }
     }
 
@@ -165,7 +160,7 @@ impl Router {
     ) -> impl Stream<Item = Answer> + Send + use<> {
         match self.handlers.get(name) {
             Some(Erased::AsyncIter(async_iter)) => async_iter(request),
-            _ => stream::once(ready(Answer::unknown(name.to_string()))).boxed(),
+            handler => stream::once(ready(unknown(name, handler))).boxed(),
         }
     }
 }
@@ -247,6 +242,17 @@ fn reply<T: Serialize, E: Serialize>(result: Result<T, E>) -> Answer {
     encoded.unwrap_or_else(Answer::unencodable)
 }
 
+/// Rejects as [`Rejection::Unknown`].
+fn unknown(name: &str, handler: Option<&Erased>) -> Answer {
+    let why = match handler {
+        Some(Erased::Call(_)) => format!("`{name}` is a call"),
+        Some(Erased::AsyncIter(_)) => format!("`{name}` is an async iterator"),
+        None => format!("no handler for `{name}`"),
+    };
+
+    Answer::Reject(Rejection::Unknown(why))
+}
+
 /// Failed to build a [`Router`].
 #[derive(Debug)]
 pub struct BuildError(Vec<Problem>);
@@ -322,8 +328,8 @@ mod tests {
         {"kind":"Error","value":{"CantAfford":{"missing":30}}}
         {"kind":"Reject","value":{"kind":"Invalid","value":"missing field `generator` at line 1 column 20"}}
         {"kind":"Value","value":9}
-        {"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Hire"}}
-        {"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Ore"}}
+        {"kind":"Reject","value":{"kind":"Unknown","value":"no handler for `taba::rpc::tests::Hire`"}}
+        {"kind":"Reject","value":{"kind":"Unknown","value":"`taba::rpc::tests::Ore` is an async iterator"}}
         "#);
 
         let async_iters = [
@@ -340,7 +346,7 @@ mod tests {
         insta::assert_snapshot!(answers.join("\n"), @r#"
         [{"kind":"Value","value":3},{"kind":"Value","value":6}]
         [{"kind":"Reject","value":{"kind":"Invalid","value":"invalid type: integer `7`, expected unit struct Ore at line 1 column 1"}}]
-        [{"kind":"Reject","value":{"kind":"Unknown","value":"taba::rpc::tests::Buy"}}]
+        [{"kind":"Reject","value":{"kind":"Unknown","value":"`taba::rpc::tests::Buy` is a call"}}]
         "#);
     }
 

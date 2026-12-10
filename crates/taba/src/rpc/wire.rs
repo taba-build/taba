@@ -102,11 +102,6 @@ pub enum Answer {
 }
 
 impl Answer {
-    /// Reject as [`Rejection::Unknown`].
-    pub fn unknown(name: String) -> Self {
-        Answer::Reject(Rejection::Unknown(name))
-    }
-
     /// Reject as [`Rejection::Invalid`].
     pub fn invalid(error: serde_json::Error) -> Self {
         Answer::Reject(Rejection::Invalid(error.to_string()))
@@ -122,7 +117,7 @@ impl Answer {
 #[derive(Debug, Serialize, Output)]
 #[serde(tag = "kind", content = "value")]
 pub enum Rejection {
-    /// No procedure by this name answers the request.
+    /// A request no handler answers, and why.
     Unknown(String),
 
     /// A request serde can't parse, and why.
@@ -213,7 +208,10 @@ mod tests {
             Frame::Call(SafeInteger(0), Answer::Value(json("4"))),
             Frame::Call(SafeInteger(1), Answer::Error(json(r#""not enough ore""#))),
             Frame::Next(SafeInteger(2), None),
-            Frame::Call(SafeInteger(3), Answer::Reject(Rejection::Unknown("sell".into()))),
+            Frame::Call(
+                SafeInteger(3),
+                Answer::Reject(Rejection::Unknown("no handler for `sell`".into())),
+            ),
             Frame::Call(
                 SafeInteger(4),
                 Answer::Reject(Rejection::Invalid("trailing comma".into())),
@@ -232,7 +230,7 @@ mod tests {
         {"kind":"Call","value":[0,{"kind":"Value","value":4}]}
         {"kind":"Call","value":[1,{"kind":"Error","value":"not enough ore"}]}
         {"kind":"Next","value":[2,null]}
-        {"kind":"Call","value":[3,{"kind":"Reject","value":{"kind":"Unknown","value":"sell"}}]}
+        {"kind":"Call","value":[3,{"kind":"Reject","value":{"kind":"Unknown","value":"no handler for `sell`"}}]}
         {"kind":"Call","value":[4,{"kind":"Reject","value":{"kind":"Invalid","value":"trailing comma"}}]}
         {"kind":"Call","value":[5,{"kind":"Reject","value":{"kind":"Unencodable","value":"key must be a string"}}]}
         {"kind":"Call","value":[6,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}]}
