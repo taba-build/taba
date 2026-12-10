@@ -22,59 +22,153 @@
   //#region packages/rpc/src/session.ts
   /** The `globalThis` key a backend sets the {@link Session} on. */
   const SESSION = "__taba_session__";
-  //#endregion
-  //#region crates/taba-tauri/src/injected.ts
   const encoder = new TextEncoder();
-  const mailbox = [];
-  const calls = /* @__PURE__ */ new Map();
-  const iterators = /* @__PURE__ */ new Map();
-  let session;
-  let flushing = true;
-  let nextId = 0;
-  let failed;
-  /** Rejects every pending and later request with `reason`. */
-  function fail(reason) {
-    failed ??= { reason };
-    for (const waiters of [calls, iterators]) {
-      for (const waiter of waiters.values()) waiter.reject(reason);
-      waiters.clear();
+  /** Starts a session over `transport`. */
+  function createSession(transport) {
+    const mailbox = [];
+    const calls = /* @__PURE__ */ new Map();
+    const iterators = /* @__PURE__ */ new Map();
+    const connected = transport.connect();
+    let flushing = false;
+    let nextId = 0;
+    let failed;
+    /** Rejects every pending and later request with `reason`. */
+    function fail(reason) {
+      failed ??= { reason };
+      for (const waiters of [calls, iterators]) {
+        for (const waiter of waiters.values()) waiter.reject(reason);
+        waiters.clear();
+      }
     }
-  }
-  /** Batches `message` with whatever is queued when the next send starts. */
-  function queue(message) {
-    if (failed) return;
-    mailbox.push(message);
-    if (!flushing) {
-      flushing = true;
-      queueMicrotask(() => flush().catch(fail));
+    /** Batches `message` with whatever is queued when the next send starts. */
+    function queue(message) {
+      if (failed) return;
+      mailbox.push(message);
+      if (!flushing) {
+        flushing = true;
+        flush().catch(fail);
+      }
     }
-  }
-  async function flush() {
-    while (mailbox.length > 0) await invoke("taba::send", encode(mailbox.splice(0)));
-    flushing = false;
-  }
-  /** Skips and rejects any request `JSON.stringify` throws on. */
-  function encode(batch) {
-    try {
-      return body([session, batch]);
-    } catch {
-      const good = batch.filter((message) => {
-        try {
-          JSON.stringify(message);
-          return true;
-        } catch (reason) {
-          switch (message.kind) {
-            case "Call":
-              take(calls, message.value[0])?.reject(reason);
-              break;
-            case "AsyncIter":
-              take(iterators, message.value[0])?.reject(reason);
-          }
-          return false;
+    async function flush() {
+      const session = await connected;
+      while (mailbox.length > 0) await session.send(encode(session.id, mailbox.splice(0)));
+      flushing = false;
+    }
+    /** Skips and rejects any request `JSON.stringify` throws on. */
+    function encode(id, batch) {
+      try {
+        return body([id, batch]);
+      } catch {
+        return body([
+          id,
+          batch.filter((message) => {
+            try {
+              JSON.stringify(message);
+              return true;
+            } catch (reason) {
+              switch (message.kind) {
+                case "Call":
+                  take(calls, message.value[0])?.reject(reason);
+                  break;
+                case "AsyncIter":
+                  take(iterators, message.value[0])?.reject(reason);
+              }
+              return false;
+            }
+          }),
+        ]);
+      }
+    }
+    function wait(waiters, message) {
+      return new Promise((resolve, reject) => {
+        if (failed) {
+          reject(failed.reason);
+          return;
         }
+        waiters.set(idOf(message), {
+          resolve,
+          reject,
+        });
+        queue(message);
       });
-      return body([session, good]);
     }
+    const call = async (name, request, { signal } = {}) => {
+      signal?.throwIfAborted();
+      const id = nextId++;
+      const cancel = () => {
+        take(calls, id)?.reject(signal?.reason);
+        queue({
+          kind: "Cancel",
+          value: id,
+        });
+      };
+      signal?.addEventListener("abort", cancel);
+      return result(
+        await wait(calls, {
+          kind: "Call",
+          value: [id, name, request],
+        }).finally(() => {
+          signal?.removeEventListener("abort", cancel);
+        }),
+      );
+    };
+    const asyncIterator = async function* (name, request, { signal }) {
+      signal.throwIfAborted();
+      const id = nextId++;
+      const cancel = () => {
+        take(iterators, id)?.reject(signal.reason);
+        queue({
+          kind: "Cancel",
+          value: id,
+        });
+      };
+      signal.addEventListener("abort", cancel);
+      queue({
+        kind: "AsyncIter",
+        value: [id, name, request],
+      });
+      let running = true;
+      try {
+        while (running) {
+          signal.throwIfAborted();
+          const answer = await wait(iterators, {
+            kind: "Next",
+            value: id,
+          });
+          running = answer?.kind === "Value";
+          if (answer === null) return;
+          yield result(answer);
+        }
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        if (running && !signal.aborted) cancel();
+      }
+    };
+    /** Hands each frame to its waiter until a poll rejects. */
+    async function polls() {
+      const session = await connected;
+      const poll = body(session.id);
+      for (;;) {
+        const frame = await session.poll(poll);
+        switch (frame.kind) {
+          case "Call": {
+            const [id, answer] = frame.value;
+            take(calls, id)?.resolve(answer);
+            break;
+          }
+          case "Next": {
+            const [id, answer] = frame.value;
+            take(iterators, id)?.resolve(answer);
+            break;
+          }
+        }
+      }
+    }
+    polls().catch(fail);
+    return Object.freeze({
+      call,
+      asyncIterator,
+    });
   }
   function body(value) {
     return encoder.encode(JSON.stringify(value));
@@ -83,19 +177,6 @@
     return message.kind === "Call" || message.kind === "AsyncIter"
       ? message.value[0]
       : message.value;
-  }
-  function wait(waiters, message) {
-    return new Promise((resolve, reject) => {
-      if (failed) {
-        reject(failed.reason);
-        return;
-      }
-      waiters.set(idOf(message), {
-        resolve,
-        reject,
-      });
-      queue(message);
-    });
   }
   function take(waiters, id) {
     const waiter = waiters.get(id);
@@ -125,90 +206,19 @@
         throw rejection(answer.value);
     }
   }
-  async function call(name, request, { signal } = {}) {
-    signal?.throwIfAborted();
-    const id = nextId++;
-    const cancel = () => {
-      take(calls, id)?.reject(signal?.reason);
-      queue({
-        kind: "Cancel",
-        value: id,
-      });
-    };
-    signal?.addEventListener("abort", cancel);
-    return result(
-      await wait(calls, {
-        kind: "Call",
-        value: [id, name, request],
-      }).finally(() => {
-        signal?.removeEventListener("abort", cancel);
-      }),
-    );
-  }
-  async function* asyncIterator(name, request, { signal }) {
-    signal.throwIfAborted();
-    const id = nextId++;
-    const cancel = () => {
-      take(iterators, id)?.reject(signal.reason);
-      queue({
-        kind: "Cancel",
-        value: id,
-      });
-    };
-    signal.addEventListener("abort", cancel);
-    queue({
-      kind: "AsyncIter",
-      value: [id, name, request],
-    });
-    let running = true;
-    try {
-      while (running) {
-        signal.throwIfAborted();
-        const answer = await wait(iterators, {
-          kind: "Next",
-          value: id,
-        });
-        running = answer?.kind === "Value";
-        if (answer === null) return;
-        yield result(answer);
-      }
-    } finally {
-      signal.removeEventListener("abort", cancel);
-      if (running && !signal.aborted) cancel();
-    }
-  }
-  /** Hands each frame to its waiter until a poll rejects. */
-  async function polls() {
-    const poll = body(session);
-    for (;;) {
-      const frame = await invoke("taba::poll", poll);
-      switch (frame.kind) {
-        case "Call": {
-          const [id, answer] = frame.value;
-          take(calls, id)?.resolve(answer);
-          break;
-        }
-        case "Next": {
-          const [id, answer] = frame.value;
-          take(iterators, id)?.resolve(answer);
-          break;
-        }
-      }
-    }
-  }
-  if (window.top === window) {
-    const instance = Object.freeze({
-      call,
-      asyncIterator,
-    });
-    Object.defineProperty(globalThis, SESSION, { value: instance });
-    invoke("taba::connect")
-      .then((id) => {
-        session = id;
-        flush().catch(fail);
-        return polls();
-      })
-      .catch(fail);
-  }
+  //#endregion
+  //#region crates/taba-tauri/src/injected.ts
+  /** taba-tauri's commands, over Tauri's `invoke`. */
+  const tauri = {
+    async connect() {
+      return {
+        id: await invoke("taba::connect"),
+        send: (body) => invoke("taba::send", body),
+        poll: (body) => invoke("taba::poll", body),
+      };
+    },
+  };
+  if (window.top === window)
+    Object.defineProperty(globalThis, SESSION, { value: createSession(tauri) });
   //#endregion
 })();
