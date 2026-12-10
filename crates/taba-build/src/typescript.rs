@@ -14,14 +14,9 @@ use taba::{
     Input, Output,
 };
 use taba_rolldown::oxc::{
-    allocator::{Allocator, GetAllocator, Vec as ArenaVec},
+    allocator::Allocator,
     ast::{
-        ast::{
-            BindingIdentifier, Declaration, ExportSpecifier, ImportDeclarationSpecifier,
-            ImportOrExportKind, ModuleExportName, Program, Statement, StringLiteral,
-            TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType, TSTypeParameter,
-            TSTypeParameterDeclaration,
-        },
+        ast::{Program, Statement, TSType},
         builder::AstBuilder,
     },
     codegen::Codegen,
@@ -47,7 +42,7 @@ struct Origin {
 }
 
 /// The member of an input's namespace that declares it, like `Foo.Input`.
-const INPUT: &str = "Input";
+const INPUT: Ident = Ident("Input");
 
 /// The prelude alias for an input object with [parts](Rest::Parts).
 const INPUT_WITH_PARTS: Ident = Ident("$InputWithParts");
@@ -161,7 +156,7 @@ impl Declarations {
     fn modules<'a>(&self, printer: &mut Printer<'a>) -> Vec<Statement<'a>> {
         let types: Vec<_> = self.types.iter().map(|declared| declared.0).collect();
         let modules = types.chunk_by(|first, second| first.module_path == second.module_path);
-        modules.filter_map(|types| printer.module(types)).collect()
+        modules.map(|types| printer.module(types)).collect()
     }
 }
 
@@ -176,20 +171,8 @@ impl fmt::Display for Declarations {
     }
 }
 
-/// `export type { app, serde_json };` for `namespaces`.
-fn export_types<'a>(ast: &AstBuilder<'a>, namespaces: &BTreeSet<&'static str>) -> Statement<'a> {
-    let specifiers = namespaces.iter().map(|&namespace| {
-        let local = ModuleExportName::new_identifier_reference(SPAN, namespace, ast);
-        let exported = ModuleExportName::new_identifier_name(SPAN, namespace, ast);
-        ExportSpecifier::new(SPAN, local, exported, ImportOrExportKind::Value, ast)
-    });
-    let specifiers = ArenaVec::from_iter_in(specifiers, ast);
-    Statement::new_export_named_declaration(SPAN, specifiers, ImportOrExportKind::Type, ast)
-}
-
 /// A declarations file as it's built, and what every declaration in it shares.
 struct Printer<'a> {
-    ast: &'a AstBuilder<'a>,
     ts: Ts<'a>,
     comments: Comments,
     origins: Origins,
@@ -198,13 +181,12 @@ struct Printer<'a> {
     prelude: BTreeSet<Ident>,
 
     /// The namespaces at its top, which its export list names.
-    exports: BTreeSet<&'static str>,
+    exports: BTreeSet<Ident>,
 }
 
 impl<'a> Printer<'a> {
     fn new(ast: &'a AstBuilder<'a>) -> Self {
         Self {
-            ast,
             ts: Ts::new(ast),
             comments: Comments::default(),
             origins: Origins::new(),
@@ -221,7 +203,7 @@ impl<'a> Printer<'a> {
     ) -> Program<'a> {
         let ts = self.ts;
         let prelude = ts.prelude(&self.prelude);
-        let exports = (!self.exports.is_empty()).then(|| export_types(self.ast, &self.exports));
+        let exports = (!self.exports.is_empty()).then(|| ts.export_type(self.exports));
         let statements = imports.into_iter().chain(prelude).chain(body).chain(exports);
         ts.program(SourceType::d_ts(), self.comments, statements)
     }
@@ -234,66 +216,42 @@ impl<'a> Printer<'a> {
 
     /// `import type * as $ from "{specifier}";`.
     fn import_types(&self, specifier: &str) -> Statement<'a> {
-        let ast = self.ast;
-        let specifier = ast.allocator().alloc_str(specifier);
-        let local = BindingIdentifier::new(SPAN, TYPES.0, ast);
-        let namespace =
-            ImportDeclarationSpecifier::new_import_namespace_specifier(SPAN, local, ast);
-        Statement::new_import_declaration(
-            SPAN,
-            Some(ArenaVec::from_array_in([namespace], ast)),
-            StringLiteral::new(SPAN, specifier, None, ast),
-            None,
-            None,
-            ImportOrExportKind::Type,
-            ast,
-        )
+        let ts = self.ts;
+        ts.import_type([ts.namespace_import(TYPES)], specifier)
     }
 
     /// `declare namespace app.foo { ... }`, with a single Rust module's types.
-    fn module(&mut self, types: &[&Named]) -> Option<Statement<'a>> {
-        let path: Vec<_> = types.first()?.module_path.split("::").map(unraw).collect();
-        let (&name, inner) = path.split_first()?;
-        let ast = self.ast;
+    fn module(&mut self, types: &[&Named]) -> Statement<'a> {
+        let ts = self.ts;
+        let path: Vec<_> = types[0].module_path.split("::").map(unraw).collect();
+        let name = Ident(path[0]);
+        self.exports.insert(name);
         let declarations = types.iter().map(|named| match named.direction {
-            Direction::Output => self.alias(&path, named.name, named),
+            Direction::Output => self.alias(&path, Ident(named.name), named),
             Direction::Input => self.input(&path, named),
         });
-        let declarations = ArenaVec::from_iter_in(declarations, ast);
-        self.exports.insert(name);
-        Some(self.namespace(name, inner, declarations, true).into())
+        ts.declare_namespace(name, &path[1..], declarations).into()
     }
 
     /// `export namespace Foo { export type Input = ...; }`
     fn input(&mut self, path: &[&str], named: &Named) -> Statement<'a> {
+        let ts = self.ts;
         let path = [path, &[named.name]].concat();
         let input = self.alias(&path, INPUT, named);
         self.origin(&path, named, Vec::new());
-        let namespace =
-            self.namespace(named.name, &[], ArenaVec::from_array_in([input], self.ast), false);
-        Statement::new_export_declaration(SPAN, namespace, self.ast)
+        ts.export(SPAN, ts.namespace(Ident(named.name), [input]))
     }
 
     /// `export type Foo<T> = ...;`, with `named`'s docs, parameters and shape.
-    fn alias(&mut self, path: &[&str], name: &'a str, named: &Named) -> Statement<'a> {
-        let ast = self.ast;
+    fn alias(&mut self, path: &[&str], name: Ident, named: &Named) -> Statement<'a> {
+        let ts = self.ts;
         let span = self.comments.jsdoc(named.docs);
         let mut declaring = Declaring::new(self, named);
-        let shape = declaring.ty(&named.shape);
+        let ty = declaring.ty(&named.shape);
         let keys = declaring.keys;
-        self.origin(&[path, &[name]].concat(), named, keys);
-        let parameters = (!named.parameters.is_empty()).then(|| {
-            let parameters = named.parameters.iter().map(|&parameter| {
-                let name = BindingIdentifier::new(SPAN, parameter, ast);
-                TSTypeParameter::new(SPAN, name, None, None, false, false, false, ast)
-            });
-            let parameters = ArenaVec::from_iter_in(parameters, ast);
-            TSTypeParameterDeclaration::boxed(SPAN, parameters, ast)
-        });
-        let id = BindingIdentifier::new(SPAN, name, ast);
-        let alias =
-            Declaration::new_ts_type_alias_declaration(SPAN, id, parameters, shape, false, ast);
-        Statement::new_export_declaration(span, alias, ast)
+        self.origin(&[path, &[name.0]].concat(), named, keys);
+        let parameters = named.parameters.iter().map(|&parameter| Ident(parameter));
+        ts.export(span, ts.type_alias(name, parameters, ty))
     }
 
     /// Adds the declaration at `path` and its `keys` as `named`'s.
@@ -303,27 +261,6 @@ impl<'a> Printer<'a> {
         let Some(name) = named.location else { return };
         let path = path.iter().map(|&segment| segment.to_owned()).collect();
         self.origins.entry(path).or_insert(Origin { name, keys: Vec::new() }).keys.extend(keys);
-    }
-
-    /// `namespace foo.bar { ... }`, `name` holding one namespace per segment of `inner`.
-    fn namespace(
-        &self,
-        name: &'a str,
-        inner: &[&'a str],
-        body: ArenaVec<'a, Statement<'a>>,
-        declare: bool,
-    ) -> Declaration<'a> {
-        let ast = self.ast;
-        let kind = TSNamespaceDeclarationKind::Namespace;
-        let block = TSNamespaceDeclarationBody::new_ts_module_block(SPAN, [], body, ast);
-        let body = inner.iter().rev().fold(block, |body, &segment| {
-            let id = BindingIdentifier::new(SPAN, segment, ast);
-            TSNamespaceDeclarationBody::new_ts_namespace_declaration(
-                SPAN, id, body, kind, false, ast,
-            )
-        });
-        let id = BindingIdentifier::new(SPAN, name, ast);
-        Declaration::new_ts_namespace_declaration(SPAN, id, body, kind, declare, ast)
     }
 }
 
@@ -405,7 +342,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
     /// `$.app.foo.Bar`, then `.Input` for an input, then its arguments.
     fn reference(&mut self, referenced: &Named, arguments: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
-        let input = (referenced.direction == Direction::Input).then_some(INPUT);
+        let input = (referenced.direction == Direction::Input).then_some(INPUT.0);
         let segments = referenced.module_path.split("::").map(unraw);
         let path = segments.chain(iter::once(referenced.name)).chain(input);
         ts.qualified(TYPES, path, arguments.iter().map(|argument| self.ty(argument)))

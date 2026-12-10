@@ -12,12 +12,14 @@ use taba_rolldown::oxc::{
         Comment, CommentContent, CommentKind, CommentPosition,
         ast::{
             Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, CommentNewlines,
-            Declaration, Expression, FormalParameter, FormalParameterKind, FormalParameters,
-            FunctionType, IdentifierName, IdentifierReference, ImportDeclarationSpecifier,
-            ImportOrExportKind, ModuleExportName, Program, PropertyKey, Statement, StringLiteral,
-            TSImportTypeQualifier, TSIndexSignatureName, TSLiteral, TSSignature, TSTupleElement,
-            TSType, TSTypeAnnotation, TSTypeName, TSTypeParameterInstantiation,
-            TSTypeQueryExprName, VariableDeclarationKind, VariableDeclarator,
+            Declaration, ExportSpecifier, Expression, FormalParameter, FormalParameterKind,
+            FormalParameters, FunctionType, IdentifierName, IdentifierReference,
+            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Program, PropertyKey,
+            Statement, StringLiteral, TSImportTypeQualifier, TSIndexSignatureName, TSLiteral,
+            TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSSignature, TSTupleElement,
+            TSType, TSTypeAnnotation, TSTypeName, TSTypeParameter, TSTypeParameterDeclaration,
+            TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
+            VariableDeclarator,
         },
         builder::AstBuilder,
     },
@@ -100,6 +102,8 @@ impl<'a> Ts<'a> {
     }
 
     /// `import type { specifiers } from "source";`
+    ///
+    /// A [namespace import](Self::namespace_import) prints without the braces.
     pub(super) fn import_type(
         self,
         specifiers: impl IntoIterator<Item = ImportDeclarationSpecifier<'a>>,
@@ -119,9 +123,27 @@ impl<'a> Ts<'a> {
         ImportDeclarationSpecifier::new_import_specifier(SPAN, imported, local, kind, self.ast)
     }
 
+    /// `* as name`
+    pub(super) fn namespace_import(self, name: Ident) -> ImportDeclarationSpecifier<'a> {
+        let local = BindingIdentifier::new(SPAN, name.0, self.ast);
+        ImportDeclarationSpecifier::new_import_namespace_specifier(SPAN, local, self.ast)
+    }
+
     /// `export declaration`, with the JSDoc that attaches at `docs`.
     pub(super) fn export(self, docs: Span, declaration: Declaration<'a>) -> Statement<'a> {
         Statement::new_export_declaration(docs, declaration, self.ast)
+    }
+
+    /// `export type { names };`
+    pub(super) fn export_type(self, names: impl IntoIterator<Item = Ident>) -> Statement<'a> {
+        let specifiers = names.into_iter().map(|name| {
+            let local = ModuleExportName::new_identifier_reference(SPAN, name.0, self.ast);
+            let exported = ModuleExportName::new_identifier_name(SPAN, name.0, self.ast);
+            ExportSpecifier::new(SPAN, local, exported, ImportOrExportKind::Value, self.ast)
+        });
+        let specifiers = ArenaVec::from_iter_in(specifiers, self.ast);
+        let kind = ImportOrExportKind::Type;
+        Statement::new_export_named_declaration(SPAN, specifiers, kind, self.ast)
     }
 
     /// `const name = value;`
@@ -172,6 +194,57 @@ impl<'a> Ts<'a> {
         let optional = optionality == Optionality::Optional;
         let ty = Some(TSTypeAnnotation::boxed(SPAN, ty, self.ast));
         FormalParameter::new(SPAN, [], name, ty, None, optional, None, false, false, self.ast)
+    }
+
+    /// `type name<parameters> = ty;`
+    pub(super) fn type_alias(
+        self,
+        name: Ident,
+        parameters: impl IntoIterator<Item = Ident>,
+        ty: TSType<'a>,
+    ) -> Declaration<'a> {
+        let name = BindingIdentifier::new(SPAN, name.0, self.ast);
+        let parameters = parameters.into_iter().map(|parameter| {
+            let parameter = BindingIdentifier::new(SPAN, parameter.0, self.ast);
+            TSTypeParameter::new(SPAN, parameter, None, None, false, false, false, self.ast)
+        });
+        let parameters = ArenaVec::from_iter_in(parameters, self.ast);
+        let parameters = (!parameters.is_empty())
+            .then(|| TSTypeParameterDeclaration::boxed(SPAN, parameters, self.ast));
+        Declaration::new_ts_type_alias_declaration(SPAN, name, parameters, ty, false, self.ast)
+    }
+
+    /// `namespace name { body }`
+    pub(super) fn namespace(
+        self,
+        name: Ident,
+        body: impl IntoIterator<Item = Statement<'a>>,
+    ) -> Declaration<'a> {
+        let name = BindingIdentifier::new(SPAN, name.0, self.ast);
+        let body = ArenaVec::from_iter_in(body, self.ast);
+        let body = TSNamespaceDeclarationBody::new_ts_module_block(SPAN, [], body, self.ast);
+        let kind = TSNamespaceDeclarationKind::Namespace;
+        Declaration::new_ts_namespace_declaration(SPAN, name, body, kind, false, self.ast)
+    }
+
+    /// `declare namespace name.inner { body }`
+    pub(super) fn declare_namespace(
+        self,
+        name: Ident,
+        inner: &[&str],
+        body: impl IntoIterator<Item = Statement<'a>>,
+    ) -> Declaration<'a> {
+        let name = BindingIdentifier::new(SPAN, name.0, self.ast);
+        let body = ArenaVec::from_iter_in(body, self.ast);
+        let block = TSNamespaceDeclarationBody::new_ts_module_block(SPAN, [], body, self.ast);
+        let kind = TSNamespaceDeclarationKind::Namespace;
+        let body = inner.iter().rev().fold(block, |body, segment| {
+            let segment = BindingIdentifier::new(SPAN, self.text(segment), self.ast);
+            TSNamespaceDeclarationBody::new_ts_namespace_declaration(
+                SPAN, segment, body, kind, false, self.ast,
+            )
+        });
+        Declaration::new_ts_namespace_declaration(SPAN, name, body, kind, true, self.ast)
     }
 
     /// `(parameters) => body`
