@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, marker::PhantomData};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use taba::{AsyncIter, Input, Never, Output, Procedure, Procedures};
-use taba_build::{__private::Cases, Build, Declarations};
+use taba_build::{__private::Cases, Declarations, TypeScript};
 
 /// A machine that makes ore.
 #[derive(Serialize, Deserialize, Output, Input)]
@@ -308,8 +308,8 @@ fn procedures() -> Procedures {
         .declare::<shop::Prices>()
 }
 
-pub(crate) fn client() -> Build {
-    Build::new(CLIENT).package(procedures())
+pub(crate) fn client() -> TypeScript {
+    TypeScript::new(CLIENT).package(procedures())
 }
 
 /// Where [`client`] writes, from the repo root.

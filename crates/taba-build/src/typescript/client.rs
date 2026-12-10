@@ -61,26 +61,26 @@ enum File {
 }
 
 /// The TypeScript client for an app's procedures.
-pub struct Build {
+pub struct TypeScript {
     dir: PathBuf,
     procedures: Vec<Procedures>,
     transform: Option<Transform>,
 }
 
-/// What a [`Build`] runs over each file's text before writing it.
+/// What [`TypeScript::write`] runs over each file's text before writing it.
 type Transform = Box<dyn FnMut(&Path, &str) -> io::Result<String>>;
 
-impl fmt::Debug for Build {
+impl fmt::Debug for TypeScript {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Build")
+        f.debug_struct("TypeScript")
             .field("dir", &self.dir)
             .field("procedures", &self.procedures)
             .finish_non_exhaustive()
     }
 }
 
-impl Build {
-    /// A build with no procedures, writing into `dir`.
+impl TypeScript {
+    /// A client with no procedures, writing into `dir`.
     ///
     /// taba replaces or deletes only the files it wrote in `dir`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
@@ -538,7 +538,7 @@ fn lowercase(path: &Path) -> String {
 mod tests {
     use std::fs;
 
-    use super::{Build, MARKER};
+    use super::{MARKER, TypeScript};
 
     #[test]
     fn a_write_replaces_and_deletes_only_its_own_files() {
@@ -572,10 +572,10 @@ mod tests {
             files.join("\n")
         };
 
-        let refused = Build::new(&dir).write().is_err();
+        let refused = TypeScript::new(&dir).write().is_err();
         let after_refusal = listing();
         fs::remove_file(dir.join("INDEX.D.TS.MAP")).unwrap();
-        Build::new(&dir).write().unwrap();
+        TypeScript::new(&dir).write().unwrap();
         let after_write = listing();
         fs::remove_dir_all(&dir).unwrap();
         let snapshot = format!("refused: {refused}\n{after_refusal}\n\n{after_write}");

@@ -11,7 +11,7 @@ pub use self::bundle::{BundleError, bundle};
 #[cfg(feature = "typescript")]
 pub use self::typescript::{
     Declarations,
-    client::{Build, WriteError},
+    client::{TypeScript, WriteError},
 };
 
 #[cfg(feature = "test")]

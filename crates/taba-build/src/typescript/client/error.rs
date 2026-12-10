@@ -54,7 +54,7 @@ impl fmt::Display for WriteError {
 
 impl std::error::Error for WriteError {}
 
-/// A reason [`Build::write`](super::Build::write) failed.
+/// A reason [`TypeScript::write`](super::TypeScript::write) failed.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Refusal {
     Name { procedure: String, function: &'static str },
