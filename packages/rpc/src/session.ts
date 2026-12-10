@@ -4,7 +4,7 @@ import type { serde_json } from "#taba/index.js";
 /** The `globalThis` key a backend sets the {@link Session} on. */
 export const SESSION = "__taba_session__";
 
-/** The page's half of a taba session. */
+/** TypeScript's half of a taba session. */
 export type Session = {
   call: <T, E = never>(
     name: string,

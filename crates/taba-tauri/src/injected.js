@@ -25,11 +25,11 @@
   //#endregion
   //#region crates/taba-tauri/src/injected.ts
   const encoder = new TextEncoder();
-  const outbox = [];
+  const mailbox = [];
   const calls = /* @__PURE__ */ new Map();
   const iterators = /* @__PURE__ */ new Map();
   let session;
-  let locked = true;
+  let flushing = true;
   let nextId = 0;
   let failed;
   /** Rejects every pending and later request with `reason`. */
@@ -43,15 +43,15 @@
   /** Batches `message` with whatever is queued when the next send starts. */
   function queue(message) {
     if (failed) return;
-    outbox.push(message);
-    if (!locked) {
-      locked = true;
+    mailbox.push(message);
+    if (!flushing) {
+      flushing = true;
       queueMicrotask(() => flush().catch(fail));
     }
   }
   async function flush() {
-    while (outbox.length > 0) await invoke("taba::send", encode(outbox.splice(0)));
-    locked = false;
+    while (mailbox.length > 0) await invoke("taba::send", encode(mailbox.splice(0)));
+    flushing = false;
   }
   /** Skips and rejects any request `JSON.stringify` throws on. */
   function encode(batch) {
@@ -149,13 +149,15 @@
       kind: "AsyncIter",
       value: [id, name, request],
     });
+    let running = true;
     try {
-      for (;;) {
+      while (running) {
         signal.throwIfAborted();
         const answer = await wait(iterators, {
           kind: "Next",
           value: id,
         });
+        running = answer?.kind === "Value";
         if (answer === null) return;
         switch (answer.kind) {
           case "Value":
@@ -169,20 +171,21 @@
               ok: false,
               error: answer.value,
             };
-            return;
+            break;
           case "Reject":
             throw answer.value;
         }
       }
     } finally {
       signal.removeEventListener("abort", cancel);
-      if (!signal.aborted) cancel();
+      if (running && !signal.aborted) cancel();
     }
   }
   /** Hands each frame to its waiter until a poll rejects. */
   async function polls() {
+    const poll = body(session);
     for (;;) {
-      const frame = await invoke("taba::poll", body(session));
+      const frame = await invoke("taba::poll", poll);
       switch (frame.kind) {
         case "Call": {
           const [id, answer] = frame.value;

@@ -16,11 +16,11 @@ type Waiter<T> = {
 type Waiters<T> = Map<number, Waiter<T>>;
 
 const encoder = new TextEncoder();
-const outbox: Message[] = [];
+const mailbox: Message[] = [];
 const calls: Waiters<Answer> = new Map();
 const iterators: Waiters<Answer | null> = new Map();
 let session: taba.rpc.sessions.SessionId;
-let locked = true; // nothing sends until connect answers
+let flushing = true; // connect's answer starts the first flush
 let nextId = 0;
 let failed: { reason: unknown } | undefined;
 
@@ -36,17 +36,17 @@ function fail(reason: unknown) {
 /** Batches `message` with whatever is queued when the next send starts. */
 function queue(message: Message) {
   if (failed) return;
-  outbox.push(message);
-  if (!locked) {
-    locked = true;
+  mailbox.push(message);
+  if (!flushing) {
+    flushing = true;
     queueMicrotask(() => flush().catch(fail));
   }
 }
 
 async function flush() {
   // one send at a time keeps the messages in order
-  while (outbox.length > 0) await invoke("taba::send", encode(outbox.splice(0)));
-  locked = false;
+  while (mailbox.length > 0) await invoke("taba::send", encode(mailbox.splice(0)));
+  flushing = false;
 }
 
 /** Skips and rejects any request `JSON.stringify` throws on. */
@@ -145,11 +145,14 @@ async function* asyncIterator<T, E>(
 
   signal.addEventListener("abort", cancel);
   queue({ kind: "AsyncIter", value: [id, name, request] });
+
+  let running = true;
   try {
-    for (;;) {
+    while (running) {
       signal.throwIfAborted();
 
       const answer = await wait(iterators, { kind: "Next", value: id });
+      running = answer?.kind === "Value"; // any other answer is the last
       if (answer === null) return;
       switch (answer.kind) {
         case "Value":
@@ -157,21 +160,22 @@ async function* asyncIterator<T, E>(
           break;
         case "Error":
           yield { ok: false, error: answer.value } as Result<T, E>;
-          return; // an app's error is a stream's last item
+          break;
         case "Reject":
           throw answer.value;
       }
     }
   } finally {
     signal.removeEventListener("abort", cancel);
-    if (!signal.aborted) cancel(); // an abort already cancelled
+    if (running && !signal.aborted) cancel(); // an abort already cancelled
   }
 }
 
 /** Hands each frame to its waiter until a poll rejects. */
 async function polls() {
+  const poll = body(session);
   for (;;) {
-    const frame = await invoke<Frame>("taba::poll", body(session));
+    const frame = await invoke<Frame>("taba::poll", poll);
     switch (frame.kind) {
       case "Call": {
         const [id, answer] = frame.value;
