@@ -16,7 +16,7 @@ use taba::{
         procedure::{self, ReplyShape},
         typescript::{Optionality, Shape},
     },
-    Procedures,
+    Input, Output, Procedures,
 };
 use taba_rolldown::oxc::{
     allocator::Allocator,
@@ -60,10 +60,14 @@ enum File {
     Declarations { text: String, origins: Origins },
 }
 
-/// The TypeScript client for an app's procedures.
+/// The TypeScript client for an app's procedures and types.
+///
+/// `Foo` is what `serde_json` writes for `Foo`, and `Foo.Input` is what it reads as `Foo`. A crate
+/// named for a TypeScript reserved word, like `default`, can't be declared.
 pub struct TypeScript {
     dir: PathBuf,
     procedures: Vec<Procedures>,
+    types: Declarations,
     transform: Option<Transform>,
 }
 
@@ -75,22 +79,53 @@ impl fmt::Debug for TypeScript {
         f.debug_struct("TypeScript")
             .field("dir", &self.dir)
             .field("procedures", &self.procedures)
+            .field("types", &self.types)
             .finish_non_exhaustive()
     }
 }
 
 impl TypeScript {
-    /// A client with no procedures, writing into `dir`.
+    /// A client with no procedures or types, writing into `dir`.
     ///
     /// taba replaces or deletes only the files it wrote in `dir`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), procedures: Vec::new(), transform: None }
+        Self {
+            dir: dir.into(),
+            procedures: Vec::new(),
+            types: Declarations::default(),
+            transform: None,
+        }
     }
 
     /// Adds `procedures`.
     pub fn package(mut self, procedures: Procedures) -> Self {
+        for procedure in procedures.__declarations() {
+            if takes_request(procedure) {
+                self.types.add(&Shape::Reference(procedure.named, &[]));
+            }
+            let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
+            self.types.add(value);
+            self.types.add(procedure.error);
+        }
         self.procedures.push(procedures);
         self
+    }
+
+    /// Declares what TypeScript needs to describe `T` as `serde_json` **writes** it.
+    pub fn output<T: Output + ?Sized>(mut self) -> Self {
+        self.types.add(&T::__SHAPE);
+        self
+    }
+
+    /// Declares what TypeScript needs to describe `T` as `serde_json` **reads** it.
+    pub fn input<T: Input>(mut self) -> Self {
+        self.types.add(&T::__SHAPE);
+        self
+    }
+
+    /// [`output`](Self::output) and [`input`](Self::input).
+    pub fn both<T: Output + Input>(self) -> Self {
+        self.output::<T>().input::<T>()
     }
 
     /// Passes each file's path and text through `transform`, then writes what it returns.
@@ -160,16 +195,7 @@ impl TypeScript {
             refusals.insert(Refusal::Duplicate { procedures, function: function.0 });
         }
 
-        let mut types = Declarations::new();
-        for procedure in modules.values().flat_map(BTreeMap::values) {
-            if takes_request(procedure) {
-                types.add(&Shape::Reference(procedure.named, &[]));
-            }
-            let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
-            types.add(value);
-            types.add(procedure.error);
-        }
-        let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types_file(&types))];
+        let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types_file(&self.types))];
         for (module_path, procedures) in &modules {
             let segments: Vec<_> = module_path.split("::").map(unraw).collect();
             let mut dir = self.dir.clone();

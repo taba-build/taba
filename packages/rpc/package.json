@@ -16,6 +16,9 @@
   ],
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#taba/*": "./src/taba/*"
+  },
   "exports": {
     ".": "./dist/index.js"
   },

@@ -6,6 +6,7 @@ import type { generate } from "./client/index.js";
 
 export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   //                                                                   ^ ../src/game.rs struct [Cart]
+  //                                                                   ^ ../src/game.rs struct [Cart]
   for await (const { value: mine } of ticks({ signal })) {
     if (mine.running) break;
   }
@@ -51,4 +52,10 @@ export function read(cart: generate.game.Cart, mine: generate.game.Mine) {
     //                      ^ ../src/game.rs [Storm]
     //                            ^ ../src/game.rs Storm { [strength]
   ];
+}
+
+export function happened(event: generate.game.Event) {
+  //                                          ^ ../src/game.rs enum [Event]
+  //                                          ^ ../src/game.rs enum [Event]
+  return event.kind;
 }

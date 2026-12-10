@@ -18,8 +18,9 @@ use super::{Declaring, Printer};
 /// JSON that tsc checks against declarations, like taba crate's rustc ui tests.
 ///
 /// Expected failures have `@ts-expect-error` to ensure that specific error happens.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Cases {
+    specifier: &'static str,
     groups: Vec<Group>,
 }
 
@@ -37,9 +38,9 @@ struct Case {
 }
 
 impl Cases {
-    /// Cases with no JSON to check.
-    pub fn new() -> Self {
-        Self::default()
+    /// Cases with no JSON to check, against the declarations at `specifier`.
+    pub fn new(specifier: &'static str) -> Self {
+        Self { specifier, groups: Vec::new() }
     }
 
     /// The JSON [`serde_json`] writes for each of `values`, which `T`'s declaration must accept.
@@ -66,7 +67,7 @@ impl fmt::Display for Cases {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let allocator = Allocator::default();
         let printer = Printer::new(&allocator);
-        let import = printer.import_self();
+        let import = printer.import_types(self.specifier);
         f.write_str(&Codegen::new().build(&printer.program([import], Vec::new())).code)?;
 
         for group in &self.groups {

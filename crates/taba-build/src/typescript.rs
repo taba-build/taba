@@ -5,18 +5,14 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
-    fmt, iter,
+    iter,
     panic::Location,
 };
 
-use taba::{
-    __private::typescript::{Direction, Named, Object, Rest, Shape},
-    Input, Output,
-};
+use taba::__private::typescript::{Direction, Named, Object, Rest, Shape};
 use taba_rolldown::oxc::{
     allocator::Allocator,
     ast::ast::{Program, Statement, TSType},
-    codegen::Codegen,
     span::{SPAN, SourceType},
 };
 
@@ -50,14 +46,9 @@ const OUTPUT_WITH_PARTS: Ident = Ident("$OutputWithParts");
 /// The namespace a file imports the declared types as, like `$.app.Foo`.
 const TYPES: Ident = Ident("$");
 
-/// A TypeScript module declaring Rust types.
-///
-/// `Foo` is what `serde_json` writes for `Foo`, and `Foo.Input` is what it reads as `Foo`.
-///
-/// Crates are top-level namespaces, so one named for a TypeScript reserved word, like
-/// `default`, can't be declared.
+/// The Rust types a client declares.
 #[derive(Debug, Default)]
-pub struct Declarations {
+struct Declarations {
     types: BTreeSet<Declared>,
 }
 
@@ -88,31 +79,6 @@ impl PartialOrd for Declared {
 }
 
 impl Declarations {
-    /// The file to write the module as, since it imports itself by that name.
-    pub const FILE: &'static str = "taba.d.ts";
-
-    /// A module declaring no types.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Declares what TypeScript needs to describe `T` as `serde_json` **writes** it.
-    pub fn output<T: Output + ?Sized>(mut self) -> Self {
-        self.add(&T::__SHAPE);
-        self
-    }
-
-    /// Declares what TypeScript needs to describe `T` as `serde_json` **reads** it.
-    pub fn input<T: Input>(mut self) -> Self {
-        self.add(&T::__SHAPE);
-        self
-    }
-
-    /// [`output`](Self::output) and [`input`](Self::input).
-    pub fn both<T: Output + Input>(self) -> Self {
-        self.output::<T>().input::<T>()
-    }
-
     fn add(&mut self, shape: &Shape) {
         match shape {
             Shape::Reference(named, arguments) => {
@@ -157,16 +123,6 @@ impl Declarations {
     }
 }
 
-impl fmt::Display for Declarations {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let allocator = Allocator::default();
-        let mut printer = Printer::new(&allocator);
-        let import = printer.import_self();
-        let modules = self.modules(&mut printer);
-        f.write_str(&Codegen::new().build(&printer.program([import], modules)).code)
-    }
-}
-
 /// A declarations file as it's built, and what every declaration in it shares.
 struct Printer<'a> {
     ts: Ts<'a>,
@@ -202,12 +158,6 @@ impl<'a> Printer<'a> {
         let exports = (!self.exports.is_empty()).then(|| ts.export_type(self.exports));
         let statements = imports.into_iter().chain(prelude).chain(body).chain(exports);
         ts.program(SourceType::d_ts(), self.comments, statements)
-    }
-
-    /// `import type * as $ from "./taba.js";`, the file importing itself.
-    fn import_self(&self) -> Statement<'a> {
-        let stem = Declarations::FILE.trim_end_matches(".d.ts");
-        self.import_types(&format!("./{stem}.js"))
     }
 
     /// `import type * as $ from "{specifier}";`.

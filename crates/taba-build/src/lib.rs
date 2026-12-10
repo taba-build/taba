@@ -9,10 +9,7 @@ mod typescript;
 #[cfg(feature = "bundle")]
 pub use self::bundle::{BundleError, bundle};
 #[cfg(feature = "typescript")]
-pub use self::typescript::{
-    Declarations,
-    client::{TypeScript, WriteError},
-};
+pub use self::typescript::client::{TypeScript, WriteError};
 
 #[cfg(feature = "test")]
 #[doc(hidden)]

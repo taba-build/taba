@@ -1,5 +1,5 @@
 import { session, type Session } from "./session.js";
-import type { taba } from "./taba.js";
+import type { taba } from "#taba/index.js";
 
 /** What a procedure resolves to. A `never` error erases `ok: false`. */
 export type Result<T, E> =

@@ -1,4 +1,4 @@
-import type * as $ from "./taba.js";
+import type * as $ from "./client/index.js";
 
 // `Mine` as serde_json writes it
 void ([

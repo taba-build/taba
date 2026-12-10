@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, marker::PhantomData};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use taba::{AsyncIter, Input, Never, Output, Procedure, Procedures};
-use taba_build::{__private::Cases, Declarations, TypeScript};
+use taba_build::{__private::Cases, TypeScript};
 
 /// A machine that makes ore.
 #[derive(Serialize, Deserialize, Output, Input)]
@@ -308,15 +308,12 @@ fn procedures() -> Procedures {
         .declare::<shop::Prices>()
 }
 
-pub(crate) fn client() -> TypeScript {
-    TypeScript::new(CLIENT).package(procedures())
-}
-
 /// Where [`client`] writes, from the repo root.
 pub(crate) const CLIENT: &str = "xtask/generate/conformance/client";
 
-pub(crate) fn declarations() -> Declarations {
-    Declarations::new()
+pub(crate) fn client() -> TypeScript {
+    TypeScript::new(CLIENT)
+        .package(procedures())
         .output::<Mine>()
         .output::<Unreachable>()
         .input::<Buy>()
@@ -349,7 +346,7 @@ pub(crate) fn cases() -> Cases {
         incoming: vec![],
         last_digger: Id { raw: 0, kind: PhantomData },
     };
-    let mut cases = Cases::new();
+    let mut cases = Cases::new("./client/index.js");
     cases.output(&[Mine {
         ore: BTreeMap::from([("copper".to_owned(), 12)]),
         hauls: vec![(Generator::Drill, 1.5), (Generator::Furnace, f64::NAN)],

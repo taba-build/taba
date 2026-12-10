@@ -3,6 +3,7 @@
 mod game;
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Error, Write},
     path::Path,
@@ -14,15 +15,15 @@ use taba::{
     __private::rpc::Batch,
     rpc::{Frame, SessionId},
 };
-use taba_build::{Declarations, bundle};
+use taba_build::{TypeScript, bundle};
+
+/// Where the rpc package's wire types go, from the repo root.
+const WIRE: &str = "packages/rpc/src/taba";
 
 fn main() -> io::Result<()> {
-    let wire = Declarations::new().output::<Frame>().input::<Batch>().both::<SessionId>();
     let injected = bundle("crates/taba-tauri/src/injected.ts").map_err(Error::other)?;
     let files = [
         ("crates/taba-tauri/src/injected.js", injected),
-        ("packages/rpc/src/taba.ts", wire.to_string()),
-        ("xtask/generate/conformance/taba.d.ts", game::declarations().to_string()),
         ("xtask/generate/conformance/cases.ts", game::cases().to_string()),
     ];
 
@@ -32,12 +33,16 @@ fn main() -> io::Result<()> {
     }
 
     // like an app would, formatted like the rest
-    game::client().transform(formatted).write().map_err(Error::other)?;
+    let wire = TypeScript::new(WIRE).output::<Frame>().input::<Batch>().both::<SessionId>();
+    for client in [wire, game::client()] {
+        client.transform(formatted).write().map_err(Error::other)?;
+    }
 
-    let client = format!("{}/**", game::CLIENT);
-    let paths = files.iter().map(|(path, _)| *path).chain([client.as_str()]);
-    let attributes: String = paths.map(|path| format!("{path} linguist-generated\n")).collect();
-    let attributes = format!("# written by `cargo xtask generate`\n{attributes}");
+    let clients = [WIRE, game::CLIENT].map(|dir| format!("{dir}/**"));
+    let files = files.iter().map(|(path, _)| *path);
+    let paths: BTreeSet<_> = files.chain(clients.iter().map(String::as_str)).collect();
+    let lines: String = paths.iter().map(|path| format!("{path} linguist-generated\n")).collect();
+    let attributes = format!("# written by `cargo xtask generate`\n{lines}");
     write(Path::new(".gitattributes"), attributes.as_bytes())
 }
 

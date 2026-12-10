@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { AsyncIteratorOptions, CallOptions, Result } from "#rpc/index.js";
 import { SESSION, type Session } from "#rpc/session.js";
-import type { serde_json, taba } from "#rpc/taba.js";
+import type { serde_json, taba } from "#rpc/taba/index.js";
 
 type Answer = taba.rpc.wire.Answer;
 type Frame = taba.rpc.wire.Frame;
