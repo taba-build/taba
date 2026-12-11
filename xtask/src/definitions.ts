@@ -1,6 +1,7 @@
 /**
- * Checks where go to definition takes each name in `xtask/generate/conformance/usage.ts`. Each
- * `// ^` under a name says where, one comment per definition.
+ * Checks where go to definition and go to source definition take each name in
+ * `xtask/generate/conformance/usage.ts`. Each `// ^` under a name says where, one comment per
+ * definition.
  *
  * Run it through `cargo xtask lint`.
  */
@@ -29,21 +30,26 @@ function bail(message: string): never {
 
 /** Each name a `// ^` in `lines` points at, with its definitions as written, in order. */
 function expectations(lines: string[]) {
-  const comments: { line: number; character: number; definition: string }[] = [];
+  const comments: { line: number; character: number; method: string; definition: string }[] = [];
   let above = -1;
   for (const [line, text] of lines.entries()) {
-    if (/^\s*\/\/\s*\^ /.test(text)) {
+    const marker = /^\s*\/\/\s*\^ (source )?/.exec(text);
+    if (marker) {
       const character = text.indexOf("^");
-      comments.push({ line: above, character, definition: text.slice(character + 2) });
+      const method = marker[1] ? "custom/textDocument/sourceDefinition" : "textDocument/definition";
+      comments.push({ line: above, character, method, definition: text.slice(marker[0].length) });
     } else {
       above = line;
     }
   }
   return [...Map.groupBy(comments, (comment) => comment.line)].flatMap(([line, onLine]) =>
-    [...Map.groupBy(onLine, (comment) => comment.character)].map(([character, atName]) => ({
-      position: { line, character },
-      definitions: atName.map((comment) => comment.definition),
-    })),
+    [...Map.groupBy(onLine, (comment) => comment.character)].flatMap(([character, atName]) =>
+      [...Map.groupBy(atName, (comment) => comment.method)].map(([method, asked]) => ({
+        position: { line, character },
+        method,
+        definitions: asked.map((comment) => comment.definition),
+      })),
+    ),
   );
 }
 
@@ -79,9 +85,9 @@ const textDocument = { uri, languageId: "typescript", version: 1, text: usage };
 await connection.sendNotification("textDocument/didOpen", { textDocument });
 
 const mismatches: string[] = [];
-for (const { position, definitions } of expectations(usage.split("\n"))) {
+for (const { position, method, definitions } of expectations(usage.split("\n"))) {
   const params = { textDocument: { uri }, position };
-  const result = await connection.sendRequest<Location[] | null>("textDocument/definition", params);
+  const result = await connection.sendRequest<Location[] | null>(method, params);
   const actual = (result ?? []).map(written).join("\n  ");
   const expected = definitions.join("\n  ");
   if (actual !== expected) {
@@ -90,7 +96,6 @@ for (const { position, definitions } of expectations(usage.split("\n"))) {
   }
 }
 
-await connection.sendRequest("shutdown");
 server.off("exit", early);
-await connection.sendNotification("exit");
+server.kill();
 if (mismatches.length > 0) bail(mismatches.join("\n\n"));

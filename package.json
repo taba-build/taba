@@ -1,9 +1,6 @@
 {
   "private": true,
   "type": "module",
-  "imports": {
-    "#rpc/*": "./packages/rpc/src/*"
-  },
   "scripts": {
     "fmt": "oxfmt",
     "lint": "oxlint",
@@ -11,7 +8,6 @@
     "build": "pnpm -r run build"
   },
   "devDependencies": {
-    "@tauri-apps/api": "^2.12.4",
     "oxfmt": "^0.78.0",
     "oxlint": "^1.93.0",
     "oxlint-tsgolint": "^7.0.2007",

@@ -24,3 +24,12 @@ export interface AsyncIteratorOptions {
   /** Ends the iterator, even while a `for await` is stuck waiting on Rust. */
   signal: AbortSignal;
 }
+
+/** Starts sessions, carried however the transport likes. */
+export interface Transport {
+  connect(): Promise<{
+    id: taba.rpc.sessions.SessionId;
+    send(body: Uint8Array<ArrayBuffer>): Promise<unknown>;
+    poll(body: Uint8Array<ArrayBuffer>): Promise<taba.rpc.wire.Frame>;
+  }>;
+}

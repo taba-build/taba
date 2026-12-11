@@ -51,7 +51,7 @@ const RPC: &str = "@taba-build/rpc";
 /// The name a declarations file imports `@taba-build/rpc`'s `Result` as.
 const RESULT: Ident = Ident("$Result");
 
-/// The name a script imports `@taba-build/rpc`'s private export as.
+/// The name a file imports `@taba-build/rpc`'s private export as.
 const PRIVATE: Ident = Ident("$private");
 
 /// One of a client's files, before `transform`.
@@ -65,8 +65,7 @@ enum File {
 
 /// The TypeScript client for an app's procedures and types.
 ///
-/// `Foo` is what `serde_json` writes for `Foo`, and `Foo.Input` is what it reads as `Foo`. A crate
-/// named for a TypeScript reserved word, like `default`, can't be declared.
+/// `Foo` is what `serde_json` writes for `Foo`, and `Foo.Input` is what it reads as `Foo`.
 pub struct TypeScript {
     dir: PathBuf,
     procedures: Vec<Procedures>,
@@ -198,7 +197,13 @@ impl TypeScript {
             refusals.insert(Refusal::Duplicate { procedures, function: function.0 });
         }
 
-        let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types_file(&self.types))];
+        let connects = !modules.is_empty();
+        let types = types_file(&self.types, connects, refusals);
+        let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types)];
+        if connects {
+            files.push((self.dir.join(SCRIPT_FILE), root_script()));
+        }
+
         for (module_path, procedures) in &modules {
             let segments: Vec<_> = module_path.split("::").map(unraw).collect();
             let mut dir = self.dir.clone();
@@ -276,13 +281,33 @@ fn takes_request(procedure: &procedure::Declaration) -> bool {
     !matches!((procedure.named)().shape, Shape::Null)
 }
 
-/// The client's `index.d.ts`, declaring every type in `types`.
-fn types_file(types: &Declarations) -> File {
+/// The client's `index.js`, exporting `@taba-build/rpc`'s `connect` as its default.
+fn root_script() -> File {
+    let allocator = Allocator::default();
+    let ts = Ts::new(&allocator);
+    let body = [import_private(ts), export_connect(ts)];
+    let program = ts.program(SourceType::mjs(), Comments::default(), body);
+    File::Script(Codegen::new().build(&program).code)
+}
+
+/// The client's `index.d.ts`, declaring every type in `types`, and `connect` if it `connects`.
+fn types_file(types: &Declarations, connects: bool, refusals: &mut BTreeSet<Refusal>) -> File {
     let allocator = Allocator::default();
     let mut printer = Printer::new(&allocator);
-    let import = printer.import_types(&format!("./{SCRIPT_FILE}"));
+    let ts = printer.ts;
+    let mut imports = vec![printer.import_types(&format!("./{SCRIPT_FILE}"))];
     let body = types.modules(&mut printer);
-    declarations_file(printer, [import], body)
+    for &name in &printer.exports {
+        if Ident::new(name.0).is_none() {
+            refusals.insert(Refusal::Crate(name.0));
+        }
+    }
+
+    if connects {
+        imports.extend([import_private(ts), export_connect(ts)]);
+    }
+
+    declarations_file(printer, imports, body)
 }
 
 /// A module's `index.d.ts`, declaring each of `procedures` against the types at `specifier`.
@@ -359,15 +384,25 @@ fn script(procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
     let allocator = Allocator::default();
     let ts = Ts::new(&allocator);
     let mut comments = Comments::default();
-    let name = "private: not bound by semver, breaks every release. on purpose.";
-    // taba-build's version, so a package from another release fails to resolve
-    let specifier = format!("{RPC}/__private/{}", env!("CARGO_PKG_VERSION"));
-    let mut body = vec![ts.import([ts.specifier(name, PRIVATE)], &specifier)];
+    let mut body = vec![import_private(ts)];
     for (&function, procedure) in procedures {
         body.push(caller(ts, &mut comments, function, procedure));
     }
     let program = ts.program(SourceType::mjs(), comments, body);
     File::Script(Codegen::new().build(&program).code)
+}
+
+/// `import { "private: ..." as $private } from "@taba-build/rpc/__private/0.0.2";`
+fn import_private(ts: Ts<'_>) -> Statement<'_> {
+    let name = "private: not bound by semver, breaks every release. on purpose.";
+    // taba-build's version, so a package from another release fails to resolve
+    let specifier = format!("{RPC}/__private/{}", env!("CARGO_PKG_VERSION"));
+    ts.import([ts.specifier(name, PRIVATE)], &specifier)
+}
+
+/// `export default $private.connect;`
+fn export_connect(ts: Ts<'_>) -> Statement<'_> {
+    ts.export_default(ts.member(ts.name(PRIVATE), Ident("connect")))
 }
 
 /// `export const buy = (request, options) => $private.session().call("game::Buy", request, options);`

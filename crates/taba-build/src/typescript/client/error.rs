@@ -60,6 +60,7 @@ pub(super) enum Refusal {
     Name { procedure: String, function: &'static str },
     Dollar { procedure: String, function: &'static str },
     Duplicate { procedures: BTreeSet<String>, function: &'static str },
+    Crate(&'static str),
     Unmarked(PathBuf),
     Casing { found: PathBuf, wanted: PathBuf },
     Folded([PathBuf; 2]),
@@ -86,6 +87,7 @@ impl fmt::Display for Refusal {
                      `Procedure::NAME` on all but one"
                 )
             }
+            Self::Crate(name) => write!(f, "crate `{name}`: can't name a namespace in the client"),
             Self::Unmarked(path) => write!(f, "{}: taba didn't write it", path.display()),
             Self::Casing { found, wanted } => {
                 let (found, wanted) = (found.display(), wanted.display());

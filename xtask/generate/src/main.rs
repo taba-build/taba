@@ -15,22 +15,17 @@ use taba::{
     __private::rpc::Batch,
     rpc::{Frame, SessionId},
 };
-use taba_build::{TypeScript, bundle};
+use taba_build::TypeScript;
 
 /// Where the rpc package's wire types go, from the repo root.
 const WIRE: &str = "packages/rpc/src/taba";
 
-fn main() -> io::Result<()> {
-    let injected = bundle("crates/taba-tauri/src/injected.ts").map_err(Error::other)?;
-    let files = [
-        ("crates/taba-tauri/src/injected.js", injected),
-        ("xtask/generate/conformance/cases.ts", game::cases().to_string()),
-    ];
+/// Where the conformance cases go, from the repo root.
+const CASES: &str = "xtask/generate/conformance/cases.ts";
 
-    for (path, contents) in &files {
-        let path = Path::new(path);
-        write(path, formatted(path, contents)?.as_bytes())?;
-    }
+fn main() -> io::Result<()> {
+    let cases = Path::new(CASES);
+    write(cases, formatted(cases, &game::cases().to_string())?.as_bytes())?;
 
     // like an app would, formatted like the rest
     let wire = TypeScript::new(WIRE).output::<Frame>().input::<Batch>().both::<SessionId>();
@@ -39,8 +34,7 @@ fn main() -> io::Result<()> {
     }
 
     let clients = [WIRE, game::CLIENT].map(|dir| format!("{dir}/**"));
-    let files = files.iter().map(|(path, _)| *path);
-    let paths: BTreeSet<_> = files.chain(clients.iter().map(String::as_str)).collect();
+    let paths: BTreeSet<_> = clients.iter().map(String::as_str).chain([CASES]).collect();
     let lines: String = paths.iter().map(|path| format!("{path} linguist-generated\n")).collect();
     let attributes = format!("# written by `cargo xtask generate`\n{lines}");
     write(Path::new(".gitattributes"), attributes.as_bytes())

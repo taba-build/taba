@@ -1,12 +1,8 @@
-import type { AsyncIteratorOptions, CallOptions, Rejection, Result } from "./index.js";
+import type { AsyncIteratorOptions, CallOptions, Rejection, Result, Transport } from "./index.js";
 import type { serde_json, taba } from "#taba/index.js";
 
 type Answer = taba.rpc.wire.Answer;
-type Frame = taba.rpc.wire.Frame;
 type Message = taba.rpc.wire.Message.Input;
-
-/** The `globalThis` key a backend sets the {@link Session} on. */
-export const SESSION = "__taba_session__";
 
 /** TypeScript's half of a taba session. */
 export type Session = {
@@ -23,24 +19,21 @@ export type Session = {
   ) => AsyncGenerator<Result<T, E>, void, undefined>;
 };
 
-/** Starts sessions, carried however the transport likes. */
-export type Transport = {
-  connect(): Promise<{
-    id: taba.rpc.sessions.SessionId;
-    send(body: Uint8Array<ArrayBuffer>): Promise<unknown>;
-    poll(body: Uint8Array<ArrayBuffer>): Promise<Frame>;
-  }>;
-};
+let current: Session | undefined;
+
+/** Starts the session every procedure calls through, over `transport`. */
+export default function connect(transport: Transport) {
+  current = createSession(transport);
+}
 
 /**
- * The {@link Session}, throwing if there's none.
+ * The session {@link connect} started, throwing if there's none.
  *
  * Read on every call, so importing doesn't need one.
  */
 export function session(): Session {
-  const instance = (globalThis as { [SESSION]?: Session })[SESSION];
-  if (!instance) throw new Error("taba can't find its session");
-  return instance;
+  if (!current) throw new Error("taba isn't connected");
+  return current;
 }
 
 type Waiter<T> = {
@@ -52,8 +45,7 @@ type Waiters<T> = Map<number, Waiter<T>>;
 
 const encoder = new TextEncoder();
 
-/** Starts a session over `transport`. */
-export function createSession(transport: Transport): Session {
+function createSession(transport: Transport): Session {
   const mailbox: Message[] = [];
   const calls: Waiters<Answer> = new Map();
   const iterators: Waiters<Answer | null> = new Map();

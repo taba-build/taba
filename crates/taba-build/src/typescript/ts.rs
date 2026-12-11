@@ -12,14 +12,14 @@ use taba_rolldown::oxc::{
         Comment, CommentContent, CommentKind, CommentPosition,
         ast::{
             Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, CommentNewlines,
-            Declaration, ExportSpecifier, Expression, FormalParameter, FormalParameterKind,
-            FormalParameters, FunctionType, IdentifierName, IdentifierReference,
-            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Program, PropertyKey,
-            Statement, StringLiteral, TSImportTypeQualifier, TSIndexSignatureName, TSLiteral,
-            TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSSignature, TSTupleElement,
-            TSType, TSTypeAnnotation, TSTypeName, TSTypeParameter, TSTypeParameterDeclaration,
-            TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
-            VariableDeclarator,
+            Declaration, ExportDefaultDeclarationKind, ExportSpecifier, Expression,
+            FormalParameter, FormalParameterKind, FormalParameters, FunctionType, IdentifierName,
+            IdentifierReference, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
+            Program, PropertyKey, Statement, StringLiteral, TSImportTypeQualifier,
+            TSIndexSignatureName, TSLiteral, TSNamespaceDeclarationBody,
+            TSNamespaceDeclarationKind, TSSignature, TSTupleElement, TSType, TSTypeAnnotation,
+            TSTypeName, TSTypeParameter, TSTypeParameterDeclaration, TSTypeParameterInstantiation,
+            TSTypeQueryExprName, VariableDeclarationKind, VariableDeclarator,
         },
         builder::AstBuilder,
     },
@@ -138,6 +138,12 @@ impl<'a> Ts<'a> {
     /// `export declaration`, with the JSDoc that attaches at `docs`.
     pub(super) fn export(self, docs: Span, declaration: Declaration<'a>) -> Statement<'a> {
         Statement::new_export_declaration(docs, declaration, self.ast)
+    }
+
+    /// `export default expression;`
+    pub(super) fn export_default(self, expression: Expression<'a>) -> Statement<'a> {
+        let declaration = ExportDefaultDeclarationKind::from(expression);
+        Statement::new_export_default_declaration(SPAN, declaration, self.ast)
     }
 
     /// `export type { names };`

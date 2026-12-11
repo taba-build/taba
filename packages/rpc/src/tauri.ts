@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import { createSession, SESSION, type Transport } from "#rpc/session.js";
+import type { Transport } from "./index.js";
 
 /** taba-tauri's commands, over Tauri's `invoke`. */
-const tauri: Transport = {
+export const tauri: Transport = {
   async connect() {
     return {
       id: await invoke("taba::connect"),
@@ -12,8 +12,3 @@ const tauri: Transport = {
     };
   },
 };
-
-// main frame only, preventing iframes from affecting the page's session
-if (window.top === window) {
-  Object.defineProperty(globalThis, SESSION, { value: createSession(tauri) });
-}

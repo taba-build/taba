@@ -9,7 +9,11 @@ pnpm add @taba-build/rpc
 ```
 
 ```ts
+import { tauri } from "@taba-build/rpc/tauri";
+import connect from "./bindings";
 import { addTodo, completeTodo, watchTodos } from "./bindings/app";
+
+connect(tauri);
 
 const { value: todo } = await addTodo({ title: "ship docs" });
 console.log(todo);
@@ -31,9 +35,9 @@ export type Result<T, E> =
   | ([E] extends [never] ? never : { ok: false; error: E });
 ```
 
-TypeScript needs a session from a Taba backend, such as the
-[`taba-tauri`](https://crates.io/crates/taba-tauri) crate in a Tauri app. Without one, each function
-throws "taba can't find its session".
+`connect` takes the transport to a Taba backend, such as `tauri` for the
+[`taba-tauri`](https://crates.io/crates/taba-tauri) crate in a Tauri app. Until it runs, each
+function throws "taba isn't connected".
 
 ---
 

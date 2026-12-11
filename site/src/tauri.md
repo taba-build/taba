@@ -39,6 +39,15 @@ tauri::Builder::default()
     .taba_with_fallback(router, tauri::generate_handler![greet])
 ```
 
+The page connects before its first call:
+
+```ts
+import { tauri } from "@taba-build/rpc/tauri";
+import connect from "./bindings";
+
+connect(tauri);
+```
+
 [`taba-tauri`]: api/taba_tauri/
 [`Router`]: api/taba/rpc/struct.Router.html
 

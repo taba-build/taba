@@ -1,8 +1,17 @@
 // What an app writes against the client generate writes, which tsc checks like the cases.
-// Each `// ^` says where go to definition takes the name above it, which `cargo xtask lint` checks.
+// A `// ^` says where go to definition takes the name above it, and a `// ^ source` where go to
+// source definition does. `cargo xtask lint` checks both.
+import type { Transport } from "@taba-build/rpc";
+
 import { buy, exportSave, ticks } from "./client/generate/game/index.js";
 import { prices, sell } from "./client/generate/game/shop/index.js";
-import type { generate } from "./client/index.js";
+import connect, { type generate } from "./client/index.js";
+//     ^ source ../../../packages/rpc/src/session.ts export default function [connect]
+
+export function start(transport: Transport) {
+  connect(transport);
+  // ^ ../../../packages/rpc/src/session.ts export default function [connect]
+}
 
 export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
   //                                                                   ^ ../src/game.rs struct [Cart]

@@ -21,10 +21,22 @@
   },
   "exports": {
     ".": "./dist/index.js",
+    "./tauri": "./dist/tauri.js",
     "./__private/0.0.2": "./dist/__private.js"
   },
   "scripts": {
     "build": "rm -rf dist && tsc",
     "prepack": "pnpm run build"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "^2.12.4"
+  },
+  "peerDependencies": {
+    "@tauri-apps/api": "^2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@tauri-apps/api": {
+      "optional": true
+    }
   }
 }

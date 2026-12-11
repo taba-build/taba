@@ -175,9 +175,6 @@ importers:
 
   .:
     devDependencies:
-      '@tauri-apps/api':
-        specifier: ^2.12.4
-        version: 2.12.4
       node:
         specifier: runtime:^26.13.1
         version: runtime:26.13.1
@@ -194,7 +191,11 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
-  packages/rpc: {}
+  packages/rpc:
+    devDependencies:
+      '@tauri-apps/api':
+        specifier: ^2.12.4
+        version: 2.12.4
 
   xtask:
     devDependencies:

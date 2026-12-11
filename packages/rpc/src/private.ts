@@ -1,1 +1,1 @@
-export { session } from "./session.js";
+export { default as connect, session } from "./session.js";
