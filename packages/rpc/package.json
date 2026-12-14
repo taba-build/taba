@@ -22,21 +22,30 @@
   "exports": {
     ".": "./dist/index.js",
     "./tauri": "./dist/tauri.js",
-    "./__private/0.0.2": "./dist/__private.js"
+    "./__private/0.0.2": "./dist/__private.js",
+    "./vitest": "./dist/vitest.js"
   },
   "scripts": {
     "build": "rm -rf dist && tsc",
     "prepack": "pnpm run build"
   },
   "devDependencies": {
-    "@tauri-apps/api": "^2.12.4"
+    "@tauri-apps/api": "^2.12.4",
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
-    "@tauri-apps/api": "^2.0.0"
+    "@tauri-apps/api": "^2.0.0",
+    "vitest": "^5.0.0"
   },
   "peerDependenciesMeta": {
     "@tauri-apps/api": {
       "optional": true
+    },
+    "vitest": {
+      "optional": true
     }
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

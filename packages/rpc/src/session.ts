@@ -23,6 +23,11 @@ export default function connect(transport: Transport) {
   current = overTransport(transport);
 }
 
+/** Make session the current session. */
+export function install(session: Session) {
+  current = session;
+}
+
 function session(): Session {
   if (!current) throw new Error("taba isn't connected");
   return current;
