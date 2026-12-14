@@ -2,7 +2,7 @@
 import { "private: not bound by semver, breaks every release. on purpose." as $private } from "@taba-build/rpc/__private/0.0.2";
 /** @type {typeof import("./index.js").prices} */
 export const prices = (options) =>
-  $private.session().asyncIterator("generate::game::shop::Prices", null, options);
+  $private.asyncIterator("generate::game::shop::Prices", null, options);
 /** @type {typeof import("./index.js").sell} */
 export const sell = (request, options) =>
-  $private.session().call("generate::game::shop::Sell", request, options);
+  $private.call("generate::game::shop::Sell", request, options);

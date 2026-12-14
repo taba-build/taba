@@ -405,7 +405,7 @@ fn export_connect(ts: Ts<'_>) -> Statement<'_> {
     ts.export_default(ts.member(ts.name(PRIVATE), Ident("connect")))
 }
 
-/// `export const buy = (request, options) => $private.session().call("game::Buy", request, options);`
+/// `export const buy = (request, options) => $private.call("game::Buy", request, options);`
 fn caller<'a>(
     ts: Ts<'a>,
     comments: &mut Comments,
@@ -423,8 +423,7 @@ fn caller<'a>(
         ReplyShape::AsyncIter(_) => Ident("asyncIterator"),
     };
 
-    let session = ts.call(ts.member(ts.name(PRIVATE), Ident("session")), []);
-    let call = ts.call(ts.member(session, method), [wire, sent, ts.name(options)]);
+    let call = ts.call(ts.member(ts.name(PRIVATE), method), [wire, sent, ts.name(options)]);
     let parameters = takes_request.then_some(request).into_iter().chain([options]);
 
     ts.export(span, ts.constant(function, ts.arrow(parameters, call)))

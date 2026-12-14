@@ -1,225 +1,85 @@
 import type { AsyncIteratorOptions, CallOptions, Rejection, Result, Transport } from "./index.js";
 import type { serde_json, taba } from "#taba/index.js";
+import { overTransport } from "./wire.js";
 
 type Answer = taba.rpc.wire.Answer;
-type Message = taba.rpc.wire.Message.Input;
+type Value = serde_json.value.Value.Input;
 
 /** TypeScript's half of a taba session. */
 export type Session = {
-  call: <T, E = never>(
-    name: string,
-    request: serde_json.value.Value.Input,
-    options?: CallOptions,
-  ) => Promise<Result<T, E>>;
+  call: (name: string, request: Value, options?: CallOptions) => Promise<Answer>;
 
-  asyncIterator: <T, E = never>(
+  asyncIterator: (
     name: string,
-    request: serde_json.value.Value.Input,
+    request: Value,
     options: AsyncIteratorOptions,
-  ) => AsyncGenerator<Result<T, E>, void, undefined>;
+  ) => AsyncGenerator<Answer, void, undefined>;
 };
 
 let current: Session | undefined;
 
 /** Starts the session every procedure calls through, over `transport`. */
 export default function connect(transport: Transport) {
-  current = createSession(transport);
+  current = overTransport(transport);
 }
 
-/**
- * The session {@link connect} started, throwing if there's none.
- *
- * Read on every call, so importing doesn't need one.
- */
-export function session(): Session {
+function session(): Session {
   if (!current) throw new Error("taba isn't connected");
   return current;
 }
 
-type Waiter<T> = {
-  resolve: (answer: T) => void;
-  reject: (reason: unknown) => void;
-};
+/** Calls the procedure `name`. */
+export async function call<T, E = never>(
+  name: string,
+  request: Value,
+  options?: CallOptions,
+): Promise<Result<T, E>> {
+  return result(await until(options?.signal, () => session().call(name, request, options)));
+}
 
-type Waiters<T> = Map<number, Waiter<T>>;
-
-const encoder = new TextEncoder();
-
-function createSession(transport: Transport): Session {
-  const mailbox: Message[] = [];
-  const calls: Waiters<Answer> = new Map();
-  const iterators: Waiters<Answer | null> = new Map();
-  const connected = transport.connect();
-  let flushing = false;
-  let nextId = 0;
-  let failed: { reason: unknown } | undefined;
-
-  /** Rejects every pending and later request with `reason`. */
-  function fail(reason: unknown) {
-    failed ??= { reason };
-    for (const waiters of [calls, iterators]) {
-      for (const waiter of waiters.values()) waiter.reject(reason);
-      waiters.clear();
-    }
-  }
-
-  /** Batches `message` with whatever is queued when the next send starts. */
-  function queue(message: Message) {
-    if (failed) return;
-    mailbox.push(message);
-    if (!flushing) {
-      flushing = true;
-      flush().catch(fail);
-    }
-  }
-
-  async function flush() {
-    const session = await connected;
-    // one send at a time keeps the messages in order
-    while (mailbox.length > 0) await session.send(encode(session.id, mailbox.splice(0)));
-    flushing = false;
-  }
-
-  /** Skips and rejects any request `JSON.stringify` throws on. */
-  function encode(id: taba.rpc.sessions.SessionId, batch: Message[]): Uint8Array<ArrayBuffer> {
-    try {
-      return body([id, batch]);
-    } catch {
-      const good = batch.filter((message) => {
-        try {
-          JSON.stringify(message);
-          return true;
-        } catch (reason) {
-          switch (message.kind) {
-            case "Call":
-              take(calls, message.value[0])?.reject(reason);
-              break;
-            case "AsyncIter":
-              take(iterators, message.value[0])?.reject(reason);
-              break;
-            case "Next":
-            case "Cancel":
-              break; // no request to throw on
-          }
-          return false;
-        }
-      });
-      return body([id, good]);
-    }
-  }
-
-  function wait<T>(waiters: Waiters<T>, message: Message): Promise<T> {
-    return new Promise((resolve, reject) => {
-      if (failed) {
-        reject(failed.reason);
-        return;
-      }
-
-      waiters.set(idOf(message), { resolve, reject });
-      queue(message);
-    });
-  }
-
-  const call: Session["call"] = async (name, request, { signal } = {}) => {
-    signal?.throwIfAborted();
-
-    const id = nextId++;
-    const cancel = () => {
-      take(calls, id)?.reject(signal?.reason);
-      queue({ kind: "Cancel", value: id });
-    };
-
-    signal?.addEventListener("abort", cancel);
-    const answer = await wait(calls, { kind: "Call", value: [id, name, request] }).finally(() => {
-      signal?.removeEventListener("abort", cancel);
-    });
-
-    return result(answer);
-  };
-
-  const asyncIterator: Session["asyncIterator"] = async function* (name, request, { signal }) {
-    signal.throwIfAborted();
-
-    const id = nextId++;
-    const cancel = () => {
-      take(iterators, id)?.reject(signal.reason);
-      queue({ kind: "Cancel", value: id });
-    };
-
-    signal.addEventListener("abort", cancel);
-    queue({ kind: "AsyncIter", value: [id, name, request] });
-
-    let running = true;
-    try {
-      while (running) {
-        signal.throwIfAborted();
-
-        const answer = await wait(iterators, { kind: "Next", value: id });
-        running = answer?.kind === "Value"; // any other answer is the last
-        if (answer === null) return;
-        yield result(answer);
-      }
-    } finally {
-      signal.removeEventListener("abort", cancel);
-      if (running && !signal.aborted) cancel(); // an abort already cancelled
-    }
-  };
-
-  /** Hands each frame to its waiter until a poll rejects. */
-  async function polls() {
-    const session = await connected;
-    const poll = body(session.id);
-
+/** Iterates the procedure `name`'s replies. */
+export async function* asyncIterator<T, E = never>(
+  name: string,
+  request: Value,
+  options: AsyncIteratorOptions,
+): AsyncGenerator<Result<T, E>, void, undefined> {
+  const answers = session().asyncIterator(name, request, options);
+  try {
     for (;;) {
-      const frame = await session.poll(poll);
-      switch (frame.kind) {
-        case "Call": {
-          const [id, answer] = frame.value;
-          take(calls, id)?.resolve(answer);
-          break;
-        }
-        case "Next": {
-          const [id, answer] = frame.value;
-          take(iterators, id)?.resolve(answer);
-          break;
-        }
-      }
+      const next = await until(options.signal, () => answers.next());
+      if (next.done) return;
+      yield result(next.value);
     }
+  } finally {
+    void answers.return();
   }
-
-  polls().catch(fail);
-
-  return Object.freeze({ call, asyncIterator });
 }
 
-function body(
-  value: taba.rpc.wire.Batch.Input | taba.rpc.sessions.SessionId.Input,
-): Uint8Array<ArrayBuffer> {
-  return encoder.encode(JSON.stringify(value));
+/**
+ * Settles as `fn()` does, or rejects with `signal.reason` if `signal` aborts first.
+ *
+ * An already aborted `signal` rejects without calling `fn`.
+ */
+function until<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
+  const settled = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    signal?.throwIfAborted();
+    signal?.addEventListener("abort", () => reject(signal.reason), { signal: settled.signal });
+    fn().then(resolve, reject);
+  }).finally(() => settled.abort());
 }
 
-function idOf(message: Message): number {
-  return message.kind === "Call" || message.kind === "AsyncIter" ? message.value[0] : message.value;
-}
-
-function take<T>(waiters: Waiters<T>, id: number): Waiter<T> | undefined {
-  const waiter = waiters.get(id);
-  waiters.delete(id);
-  return waiter;
-}
-
-function rejection({ kind, value }: taba.rpc.wire.Rejection): Rejection {
-  return Object.assign(new Error(value), { name: "Rejection" as const, kind });
-}
-
-/** Called after the request's `await`, so a rejection's stack shows the caller, not `polls`. */
-function result<T, E>(answer: Answer): Result<T, E> {
-  switch (answer.kind) {
+function result<T, E>({ kind, value }: Answer): Result<T, E> {
+  switch (kind) {
     case "Value":
-      return { ok: true, value: answer.value } as Result<T, E>;
+      return { ok: true, value } as Result<T, E>;
     case "Error":
-      return { ok: false, error: answer.value } as Result<T, E>;
-    case "Reject":
-      throw rejection(answer.value);
+      return { ok: false, error: value } as Result<T, E>;
+    case "Reject": {
+      throw Object.assign(new Error(value.value), {
+        name: "Rejection" as const,
+        kind: value.kind,
+      }) satisfies Rejection;
+    }
   }
 }
