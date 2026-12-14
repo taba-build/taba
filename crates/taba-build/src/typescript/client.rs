@@ -400,9 +400,9 @@ fn import_private(ts: Ts<'_>) -> Statement<'_> {
     ts.import([ts.specifier(name, PRIVATE)], &specifier)
 }
 
-/// `export default $private.connect;`
+/// `export default $private.default;`
 fn export_connect(ts: Ts<'_>) -> Statement<'_> {
-    ts.export_default(ts.member(ts.name(PRIVATE), Ident("connect")))
+    ts.export_default(ts.member(ts.name(PRIVATE), Ident("default")))
 }
 
 /// `export const buy = (request, options) => $private.call("game::Buy", request, options);`
