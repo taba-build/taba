@@ -7,6 +7,9 @@ import { buy, exportSave, ticks } from "./client/generate/game/index.js";
 import { prices, sell } from "./client/generate/game/shop/index.js";
 import connect, { type generate } from "./client/index.js";
 //     ^ source ../../../packages/rpc/src/session.ts export default function [connect]
+import { mock, ok } from "./client/test/vitest/index.js";
+//       ^ client/test/vitest/index.d.ts export declare const [mock]
+//       ^ source client/test/vitest/index.js export const [mock]
 
 export function start(transport: Transport) {
   connect(transport);
@@ -67,4 +70,10 @@ export function happened(event: generate.game.Event) {
   //                                          ^ ../src/game.rs enum [Event]
   //                                          ^ ../src/game.rs enum [Event]
   return event.kind;
+}
+
+export function mockBuy() {
+  mock(buy, async () => ok({ pulled_by: "mule", drill: 1 }));
+  // @ts-expect-error a handler answers like the binding it mocks
+  mock(buy, async () => ok("drill"));
 }

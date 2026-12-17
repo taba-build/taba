@@ -314,6 +314,7 @@ pub(crate) const CLIENT: &str = "xtask/generate/conformance/client";
 pub(crate) fn client() -> TypeScript {
     TypeScript::new(CLIENT)
         .package(procedures())
+        .vitest()
         .output::<Mine>()
         .output::<Unreachable>()
         .input::<Buy>()

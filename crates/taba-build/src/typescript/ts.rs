@@ -119,11 +119,7 @@ impl<'a> Ts<'a> {
     ///
     /// An `imported` that isn't an identifier prints quoted.
     pub(super) fn specifier(self, imported: &str, local: Ident) -> ImportDeclarationSpecifier<'a> {
-        let imported = self.text(imported);
-        let imported = match is_identifier_name_patched(imported) {
-            true => ModuleExportName::new_identifier_name(SPAN, imported, self.ast),
-            false => ModuleExportName::new_string_literal(SPAN, imported, None, self.ast),
-        };
+        let imported = self.module_export_name(imported);
         let local = BindingIdentifier::new(SPAN, local.0, self.ast);
         let kind = ImportOrExportKind::Value;
         ImportDeclarationSpecifier::new_import_specifier(SPAN, imported, local, kind, self.ast)
@@ -158,12 +154,41 @@ impl<'a> Ts<'a> {
         Statement::new_export_named_declaration(SPAN, specifiers, kind, self.ast)
     }
 
+    /// `export { local as exported } from "source";`
+    ///
+    /// An `exported` that isn't an identifier prints quoted.
+    pub(super) fn export_from(
+        self,
+        names: impl IntoIterator<Item = (Ident, impl AsRef<str>)>,
+        source: &str,
+    ) -> Statement<'a> {
+        let specifiers = names.into_iter().map(|(local, exported)| {
+            let local = ModuleExportName::new_identifier_name(SPAN, local.0, self.ast);
+            let exported = self.module_export_name(exported.as_ref());
+            ExportSpecifier::new(SPAN, local, exported, ImportOrExportKind::Value, self.ast)
+        });
+
+        let specifiers = ArenaVec::from_iter_in(specifiers, self.ast);
+        let source = StringLiteral::new(SPAN, self.text(source), None, self.ast);
+        let kind = ImportOrExportKind::Value;
+        Statement::new_export_from_declaration(SPAN, specifiers, source, kind, None, self.ast)
+    }
+
     /// `const name = value;`
     pub(super) fn constant(self, name: Ident, value: Expression<'a>) -> Declaration<'a> {
         let name = BindingPattern::new_binding_identifier(SPAN, name.0, self.ast);
         let declarator = VariableDeclarator::new(SPAN, name, None, Some(value), false, self.ast);
         let kind = VariableDeclarationKind::Const;
         Declaration::new_variable_declaration(SPAN, kind, [declarator], false, self.ast)
+    }
+
+    /// `declare const name: ty;`
+    pub(super) fn declare_constant(self, name: Ident, ty: TSType<'a>) -> Declaration<'a> {
+        let name = BindingPattern::new_binding_identifier(SPAN, name.0, self.ast);
+        let ty = Some(TSTypeAnnotation::boxed(SPAN, ty, self.ast));
+        let declarator = VariableDeclarator::new(SPAN, name, ty, None, false, self.ast);
+        let kind = VariableDeclarationKind::Const;
+        Declaration::new_variable_declaration(SPAN, kind, [declarator], true, self.ast)
     }
 
     /// `declare function name(parameters): returned;`
@@ -443,6 +468,12 @@ impl<'a> Ts<'a> {
         TSSignature::new_ts_index_signature(SPAN, name, ty, false, false, self.ast)
     }
 
+    /// `typeof name`
+    pub(super) fn type_query(self, name: Ident) -> TSType<'a> {
+        let name = TSTypeQueryExprName::new_identifier_reference(SPAN, name.0, self.ast);
+        TSType::new_ts_type_query(SPAN, name, None, self.ast)
+    }
+
     /// `typeof import("source").name`
     pub(super) fn typeof_import(self, source: &str, name: Ident) -> TSType<'a> {
         let source = StringLiteral::new(SPAN, self.text(source), None, self.ast);
@@ -450,6 +481,14 @@ impl<'a> Ts<'a> {
         let import =
             TSTypeQueryExprName::new_ts_import_type(SPAN, source, None, Some(name), None, self.ast);
         TSType::new_ts_type_query(SPAN, import, None, self.ast)
+    }
+
+    fn module_export_name(self, name: &str) -> ModuleExportName<'a> {
+        let name = self.text(name);
+        match is_identifier_name_patched(name) {
+            true => ModuleExportName::new_identifier_name(SPAN, name, self.ast),
+            false => ModuleExportName::new_string_literal(SPAN, name, None, self.ast),
+        }
     }
 
     fn text(self, text: &str) -> &'a str {

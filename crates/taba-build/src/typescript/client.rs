@@ -22,7 +22,7 @@ use taba_rolldown::oxc::{
     allocator::Allocator,
     ast::ast::Statement,
     codegen::{Codegen, Context, Gen},
-    span::SourceType,
+    span::{SPAN, SourceType},
 };
 
 use self::error::Refusal;
@@ -70,11 +70,25 @@ pub struct TypeScript {
     dir: PathBuf,
     procedures: Vec<Procedures>,
     types: Declarations,
+    test_runners: BTreeSet<TestRunner>,
     transform: Option<Transform>,
 }
 
 /// What [`TypeScript::write`] runs over each file's text before writing it.
 type Transform = Box<dyn FnMut(&Path, &str) -> io::Result<String>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum TestRunner {
+    Vitest,
+}
+
+impl TestRunner {
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Vitest => "vitest",
+        }
+    }
+}
 
 impl fmt::Debug for TypeScript {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -82,6 +96,7 @@ impl fmt::Debug for TypeScript {
             .field("dir", &self.dir)
             .field("procedures", &self.procedures)
             .field("types", &self.types)
+            .field("test_runners", &self.test_runners)
             .finish_non_exhaustive()
     }
 }
@@ -95,6 +110,7 @@ impl TypeScript {
             dir: dir.into(),
             procedures: Vec::new(),
             types: Declarations::default(),
+            test_runners: BTreeSet::new(),
             transform: None,
         }
     }
@@ -128,6 +144,12 @@ impl TypeScript {
     /// [`output`](Self::output) and [`input`](Self::input).
     pub fn both<T: Output + Input>(self) -> Self {
         self.output::<T>().input::<T>()
+    }
+
+    /// Adds `test/vitest/index.js`, whose `mock` answers procedures in Rust's place.
+    pub fn vitest(mut self) -> Self {
+        self.test_runners.insert(TestRunner::Vitest);
+        self
     }
 
     /// Passes each file's path and text through `transform`, then writes what it returns.
@@ -213,6 +235,19 @@ impl TypeScript {
             let functions = functions_file(&specifier, procedures);
             files.push((dir.join(DECLARATIONS_FILE), functions));
         }
+
+        if !self.test_runners.is_empty() {
+            let dir = self.dir.join("test");
+            files.push((dir.join(SCRIPT_FILE), procedures_script(&modules)));
+            files.push((dir.join(DECLARATIONS_FILE), procedures_file(&modules)));
+            for &runner in &self.test_runners {
+                let dir = dir.join(runner.slug());
+                let package = format!("{RPC}/{}", runner.slug());
+                files.push((dir.join(SCRIPT_FILE), mock_script(&package)));
+                files.push((dir.join(DECLARATIONS_FILE), mock_file(&package)));
+            }
+        }
+
         files
     }
 
@@ -443,6 +478,77 @@ fn options(procedure: &procedure::Declaration) -> (Ident, Ident) {
         ReplyShape::Once(_) => (Ident("CallOptions"), Ident("$CallOptions")),
         ReplyShape::AsyncIter(_) => (Ident("AsyncIteratorOptions"), Ident("$AsyncIteratorOptions")),
     }
+}
+
+fn procedures_script(modules: &BTreeMap<&str, BTreeMap<Ident, &procedure::Declaration>>) -> File {
+    let allocator = Allocator::default();
+    let ts = Ts::new(&allocator);
+    let body = export_procedures(ts, modules);
+    let program = ts.program(SourceType::mjs(), Comments::default(), body);
+    File::Script(Codegen::new().build(&program).code)
+}
+
+fn procedures_file(modules: &BTreeMap<&str, BTreeMap<Ident, &procedure::Declaration>>) -> File {
+    let allocator = Allocator::default();
+    let printer = Printer::new(&allocator);
+    let body = export_procedures(printer.ts, modules).collect();
+
+    declarations_file(printer, [], body)
+}
+
+/// `export { buy as "game::Buy" } from "../game/index.js";`, for each module's procedures.
+fn export_procedures<'a>(
+    ts: Ts<'a>,
+    modules: &BTreeMap<&str, BTreeMap<Ident, &procedure::Declaration>>,
+) -> impl Iterator<Item = Statement<'a>> {
+    modules.iter().map(move |(module_path, procedures)| {
+        let segments: Vec<_> = module_path.split("::").map(unraw).collect();
+        let names =
+            procedures.iter().map(|(&function, procedure)| (function, (procedure.named)().path()));
+        ts.export_from(names, &format!("../{}/{SCRIPT_FILE}", segments.join("/")))
+    })
+}
+
+/// `export const mock = mocking(procedures);`
+fn mock_script(package: &str) -> File {
+    let allocator = Allocator::default();
+    let ts = Ts::new(&allocator);
+    let mocking = Ident("mocking");
+    let procedures = Ident("procedures");
+    let mock = ts.call(ts.name(mocking), [ts.name(procedures)]);
+    let body = [
+        ts.import([ts.specifier(mocking.0, mocking)], package),
+        ts.import([ts.namespace_import(procedures)], &format!("../{SCRIPT_FILE}")),
+        export_replies(ts, package),
+        ts.export(SPAN, ts.constant(Ident("mock"), mock)),
+    ];
+    let program = ts.program(SourceType::mjs(), Comments::default(), body);
+    File::Script(Codegen::new().build(&program).code)
+}
+
+/// `export declare const mock: Mock<typeof procedures>;`
+fn mock_file(package: &str) -> File {
+    let allocator = Allocator::default();
+    let printer = Printer::new(&allocator);
+    let ts = printer.ts;
+    let interface = Ident("Mock");
+    let procedures = Ident("procedures");
+    let imports = [
+        ts.import_type([ts.specifier(interface.0, interface)], package),
+        ts.import_type([ts.namespace_import(procedures)], &format!("../{SCRIPT_FILE}")),
+    ];
+    let mock = ts.reference(interface, [ts.type_query(procedures)]);
+    let body = vec![
+        export_replies(ts, package),
+        ts.export(SPAN, ts.declare_constant(Ident("mock"), mock)),
+    ];
+
+    declarations_file(printer, imports, body)
+}
+
+/// `export { err, ok, panic } from "@taba-build/rpc/vitest";`
+fn export_replies<'a>(ts: Ts<'a>, package: &str) -> Statement<'a> {
+    ts.export_from(["err", "ok", "panic"].map(|name| (Ident(name), name)), package)
 }
 
 enum Found {
