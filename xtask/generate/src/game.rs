@@ -52,7 +52,18 @@ struct Mine<'a> {
 
     /// The generator that dug last.
     last_digger: Id<Generator>,
+
+    /// Ore dug since the game began.
+    #[taba(allow_precision_loss)]
+    dug: u64,
+
+    age: Age,
 }
+
+/// Ticks since the mine opened.
+#[derive(Serialize, Output)]
+#[taba(allow_precision_loss)]
+struct Age(u64);
 
 /// The weather over the mine.
 #[derive(Serialize, Deserialize, Output, Input)]
@@ -368,6 +379,8 @@ pub(crate) fn cases() -> Cases {
         weather: Weather::Clear,
         incoming: vec![],
         last_digger: Id { raw: 0, kind: PhantomData },
+        dug: 0,
+        age: Age(0),
     };
     let mut cases = Cases::new("./client/index.js");
     cases.output(&[Mine {
@@ -390,6 +403,8 @@ pub(crate) fn cases() -> Cases {
             })),
         }],
         last_digger: Id { raw: 1, kind: PhantomData },
+        dug: 1_200,
+        age: Age(7),
     }]);
     cases.input::<Buy>(&[
         r#""drill""#,

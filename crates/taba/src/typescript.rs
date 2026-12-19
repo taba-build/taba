@@ -4,8 +4,8 @@
 //! [`Shape`] as const data. A derived type is one [`Named`] that other shapes refer to.
 //! Only the derives and the impls here build shapes, so they're hidden.
 //!
-//! 64-bit integers have no impl, because a JavaScript number can't hold one exactly. They're fine
-//! as map keys, which travel as strings.
+//! JavaScript rounds a 64-bit integer past 2<sup>53</sup>, so one fails to compile without
+//! `#[taba(allow_precision_loss)]`. A map key is fine, since it travels as a string.
 //!
 //! A [`RawValue`] fails every read inside an untagged or internally tagged enum, or a flattened
 //! field, though its declaration accepts any JSON. Use [`Value`] there.
@@ -25,8 +25,8 @@ use core::{fmt::Debug, hash::Hash, marker::PhantomData, panic::Location};
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        Direction, Input, Named, Object, Optionality, Output, Parameter, Placeholder, Property,
-        Request, Rest, Shape,
+        Direction, HoldsLossyInteger, Input, Lossless, Named, Object, Optionality, Output,
+        Parameter, Placeholder, Property, Request, Rest, Shape,
     };
 }
 
@@ -38,6 +38,9 @@ pub enum Shape {
 
     /// `number`.
     Number,
+
+    /// `number`, which rounds a 64-bit integer past 2<sup>53</sup>.
+    LossyInteger,
 
     /// `string`.
     String,
@@ -73,6 +76,54 @@ pub enum Shape {
     ///
     /// A `fn` because references can form cycles, and a const like `__SHAPE` can't hold one.
     Reference(fn() -> &'static Named, &'static [Shape]),
+}
+
+impl Shape {
+    /// Whether it holds a [`Shape::LossyInteger`], not counting referenced declarations.
+    pub const fn holds_lossy_integer(&self) -> bool {
+        match self {
+            Shape::LossyInteger => true,
+            Shape::Array(item) | Shape::Record(item) => item.holds_lossy_integer(),
+            Shape::Tuple(shapes) | Shape::Union(shapes) | Shape::Reference(_, shapes) => {
+                any_lossy_integer(shapes)
+            }
+            Shape::Object(object) => {
+                let mut index = 0;
+                while index < object.properties.len() {
+                    if object.properties[index].shape.holds_lossy_integer() {
+                        return true;
+                    }
+                    index += 1;
+                }
+
+                match object.rest {
+                    Rest::Parts(parts) => any_lossy_integer(parts),
+                    Rest::Ignored | Rest::Rejected => false,
+                }
+            }
+
+            // purposefully exhaustive
+            Shape::Boolean
+            | Shape::Number
+            | Shape::String
+            | Shape::Null
+            | Shape::Never
+            | Shape::Literal(_)
+            | Shape::Parameter(_) => false,
+        }
+    }
+}
+
+const fn any_lossy_integer(shapes: &[Shape]) -> bool {
+    let mut index = 0;
+    while index < shapes.len() {
+        if shapes[index].holds_lossy_integer() {
+            return true;
+        }
+        index += 1;
+    }
+
+    false
 }
 
 /// An object's keys.
@@ -177,8 +228,7 @@ pub enum Direction {
 /// What serde_json writes for `Self`.
 #[diagnostic::on_unimplemented(
     note = "derive `Output` alongside `Serialize`",
-    note = "a type from another crate takes `#[taba(with = \"...\")]` on its field",
-    note = "a 64-bit integer has no exact JavaScript number"
+    note = "a type from another crate takes `#[taba(with = \"...\")]` on its field"
 )]
 pub trait Output {
     #[doc(hidden)]
@@ -192,8 +242,7 @@ pub trait Output {
 /// What serde_json reads as `Self`.
 #[diagnostic::on_unimplemented(
     note = "derive `Input` alongside `Deserialize`",
-    note = "a type from another crate takes `#[taba(with = \"...\")]` on its field",
-    note = "a 64-bit integer has no exact JavaScript number"
+    note = "a type from another crate takes `#[taba(with = \"...\")]` on its field"
 )]
 pub trait Input {
     /// Whether a struct field of this type may be missing when read.
@@ -208,7 +257,7 @@ pub trait Input {
     const __TAGGED: Shape = Self::__SHAPE;
 }
 
-/// An [`Input`] that isn't generic in TypeScript.
+/// An [`Input`] that isn't generic.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be a procedure",
     label = "a procedure derives `Input` and isn't generic",
@@ -237,6 +286,7 @@ macro_rules! both {
 
 both!(Shape::Boolean, bool);
 both!(Shape::Number, u8, u16, u32, i8, i16, i32);
+both!(Shape::LossyInteger, u64, usize, i64, isize);
 both!(Shape::String, String, char);
 both!(Shape::Null, ());
 
@@ -376,6 +426,25 @@ impl<const N: usize> Input for Parameter<N> {
 }
 
 impl<const N: usize> Key for Parameter<N> {}
+
+/// Whether a field or type holds a [`Shape::LossyInteger`].
+#[derive(Debug)]
+pub struct HoldsLossyInteger<const HOLDS: bool>;
+
+/// What the derive requires of a field or type without `#[taba(allow_precision_loss)]`.
+#[diagnostic::on_unimplemented(
+    message = "this type holds a 64-bit integer",
+    label = "rounds past 2^53 in JavaScript",
+    note = "values like `u64::MAX` round out of range and fail to read back",
+    note = "if rounding is fine, allow it with `#[taba(allow_precision_loss)]` on the field or type"
+)]
+pub trait Lossless {
+    /// What the derive's const reads.
+    const CHECKED: () = ();
+}
+
+#[diagnostic::do_not_recommend]
+impl Lossless for HoldsLossyInteger<false> {}
 
 /// Everything a [`Parameter`] implements.
 ///

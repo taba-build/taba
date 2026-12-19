@@ -20,6 +20,8 @@ void ([
       Clear: null,
       incoming: [],
       last_digger: { raw: 0, kind: null },
+      dug: 0,
+      age: 0,
     },
     running: true,
     survey: { depth: 3, veins: ["copper"] },
@@ -28,6 +30,8 @@ void ([
     Storm: { strength: 4 },
     incoming: [{ eta: 2, price: 40, next: { eta: 5, price: 60, next: null } }],
     last_digger: { raw: 1, kind: null },
+    dug: 1200,
+    age: 7,
   },
 ] satisfies $.generate.game.Mine[]);
 

@@ -7,12 +7,12 @@ use serde_core::{Serialize, Serializer};
 
 use crate::{
     Output,
-    typescript::{Named, Request, Shape},
+    typescript::{HoldsLossyInteger, Named, Request, Shape},
 };
 
 #[doc(hidden)]
 pub mod __private {
-    pub use super::{Declaration, ReplyShape};
+    pub use super::{Declaration, LosslessError, LosslessOutput, Lossy, NotProcedure, ReplyShape};
 }
 
 /// What TypeScript can call or iterate.
@@ -162,3 +162,70 @@ impl Serialize for Never {
 impl Output for Never {
     const __SHAPE: Shape = Shape::Never;
 }
+
+/// Whether a procedure's `Output` and `Error` hold a [`Shape::LossyInteger`].
+///
+/// ```rust,ignore
+/// impl Procedure for CountTodos {
+///     type Output = u64;
+///     ...
+/// }
+///
+/// Lossy::<CountTodos>::OUTPUT // true
+/// Lossy::<Todo>::OUTPUT       // false, from `NotProcedure`
+/// ```
+#[derive(Debug)]
+pub struct Lossy<P>(PhantomData<P>);
+
+impl<P: Procedure<Output: IntoReply<Reply: Reply>>> Lossy<P> {
+    /// Whether `P::Output` holds a [`Shape::LossyInteger`].
+    pub const OUTPUT: bool = match &<<P::Output as IntoReply>::Reply as Reply>::SHAPE {
+        ReplyShape::Once(shape) | ReplyShape::AsyncIter(shape) => shape.holds_lossy_integer(),
+    };
+}
+
+impl<P: Procedure<Error: Output>> Lossy<P> {
+    /// Whether `P::Error` holds a [`Shape::LossyInteger`].
+    pub const ERROR: bool = P::Error::__SHAPE.holds_lossy_integer();
+}
+
+/// What the derive reads for a type that isn't a procedure.
+pub trait NotProcedure {
+    /// `false`, since there's no `Output`.
+    const OUTPUT: bool = false;
+
+    /// `false`, since there's no `Error`.
+    const ERROR: bool = false;
+}
+
+impl<P> NotProcedure for Lossy<P> {}
+
+/// What the derive requires of a procedure's `Output`.
+#[diagnostic::on_unimplemented(
+    message = "this procedure's `Output` holds a 64-bit integer",
+    label = "its `Output` rounds past 2^53 in JavaScript",
+    note = "values like `u64::MAX` round out of range and fail to read back",
+    note = "if rounding is fine, wrap it in a newtype with `#[taba(allow_precision_loss)]`"
+)]
+pub trait LosslessOutput {
+    /// What the derive's const reads.
+    const CHECKED: () = ();
+}
+
+#[diagnostic::do_not_recommend]
+impl LosslessOutput for HoldsLossyInteger<false> {}
+
+/// What the derive requires of a procedure's `Error`.
+#[diagnostic::on_unimplemented(
+    message = "this procedure's `Error` holds a 64-bit integer",
+    label = "its `Error` rounds past 2^53 in JavaScript",
+    note = "values like `u64::MAX` round out of range and fail to read back",
+    note = "if rounding is fine, wrap it in a newtype with `#[taba(allow_precision_loss)]`"
+)]
+pub trait LosslessError {
+    /// What the derive's const reads.
+    const CHECKED: () = ();
+}
+
+#[diagnostic::do_not_recommend]
+impl LosslessError for HoldsLossyInteger<false> {}

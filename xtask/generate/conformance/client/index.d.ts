@@ -54,6 +54,8 @@ type $InputRest<Part> = Part extends unknown
     : unknown
   : never;
 declare namespace generate.game {
+  /** Ticks since the mine opened. */
+  export type Age = number;
   /** A boost the mine is under. */
   export type Boost = {
     /** How many times faster it digs. */
@@ -331,6 +333,9 @@ declare namespace generate.game {
       incoming: $.generate.game.Shipment<$.generate.game.shop.Generator>[];
       /** The generator that dug last. */
       last_digger: $.generate.game.Id;
+      /** Ore dug since the game began. */
+      dug: number;
+      age: $.generate.game.Age;
     },
     [$.generate.game.Boost | null, $.generate.game.Weather]
   >;

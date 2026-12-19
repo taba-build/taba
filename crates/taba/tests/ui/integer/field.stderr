@@ -1,0 +1,9 @@
+error[E0277]: this type holds a 64-bit integer
+ --> tests/ui/integer/field.rs:8:14
+  |
+8 |     created: u64,
+  |              ^^^ rounds past 2^53 in JavaScript
+  |
+  = help: the trait `taba::__private::typescript::Lossless` is not implemented for `taba::__private::typescript::HoldsLossyInteger<true>`
+  = note: values like `u64::MAX` round out of range and fail to read back
+  = note: if rounding is fine, allow it with `#[taba(allow_precision_loss)]` on the field or type

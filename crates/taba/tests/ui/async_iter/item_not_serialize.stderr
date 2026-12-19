@@ -11,7 +11,6 @@ help: the trait `taba::Output` is not implemented for `Nugget`
    | ^^^^^^^^^^^^^
    = note: derive `Output` alongside `Serialize`
    = note: a type from another crate takes `#[taba(with = "...")]` on its field
-   = note: a 64-bit integer has no exact JavaScript number
    = help: the following other types implement trait `taba::Output`:
              &T
              ()

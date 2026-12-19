@@ -30,6 +30,25 @@
 //! Use it on a field that has serde's `serialize_with`, `deserialize_with` or a `with` module, or
 //! whose type is from another crate. Use it on a type whose serde impls you wrote by hand.
 //!
+//! JavaScript rounds an integer past 2<sup>53</sup>, so a 64-bit integer fails to compile without
+//! `#[taba(allow_precision_loss)]`. It covers the field or type it's on, but not another derived
+//! type:
+//!
+//! ```rust,ignore
+//! #[derive(Serialize, Output)]
+//! #[taba(allow_precision_loss)]
+//! struct TodoStats {
+//!     created: u64,     // number
+//!     by_day: Vec<u64>, // number[]
+//!     oldest: Todo,     // Todo needs its own
+//! }
+//! ```
+//!
+//! Values like `u64::MAX` round out of range and fail to read back.
+//!
+//! A procedure's `Output` or `Error` that's a bare 64-bit integer needs a newtype, like
+//! `#[taba(allow_precision_loss)] struct TodoCount(u64);`.
+//!
 //! # Type parameters
 //!
 //! A generic type is declared once in TypeScript, like `Page<T>`. Its field types can ask only
@@ -61,7 +80,7 @@
 //! [field]: https://serde.rs/field-attrs.html
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-use std::ptr;
+use std::{mem, ptr};
 
 use heck::ToLowerCamelCase;
 use proc_macro::TokenStream;
@@ -284,8 +303,8 @@ fn derive(direction: Direction, mut input: DeriveInput) -> syn::Result<Tokens> {
 }
 
 struct Taba<'a> {
-    container: Option<syn::Type>,
-    fields: Vec<(&'a syn::Field, syn::Type)>,
+    container: Attrs,
+    fields: Vec<(&'a syn::Field, Attrs)>,
 
     /// The fields under serde's `with`, each with its `remote` type's function.
     withs: Vec<(&'a syn::Field, syn::Path)>,
@@ -306,24 +325,31 @@ impl<'a> Taba<'a> {
             }
         };
 
-        let stand_ins = fields.iter().filter_map(|field| {
-            let ty = stand_in(ctxt, direction, &field.original.attrs)?;
-            Some((field.original, ty))
-        });
+        let attrs = fields
+            .iter()
+            .map(|field| (field.original, Attrs::parse(ctxt, direction, &field.original.attrs)));
         let withs = fields.iter().filter_map(|field| {
             let path = with(direction, &field.attrs)?;
             Some((field.original, path))
         });
         Self {
-            container: stand_in(ctxt, direction, &container.original.attrs),
-            fields: stand_ins.collect(),
+            container: Attrs::parse(ctxt, direction, &container.original.attrs),
+            fields: attrs.collect(),
             withs: withs.collect(),
         }
     }
 
-    fn field(&self, field: &Field) -> Option<&syn::Type> {
+    fn attrs(&self, field: &Field) -> Option<&Attrs> {
         let mut fields = self.fields.iter();
-        fields.find(|(original, _)| ptr::eq(*original, field.original)).map(|(_, ty)| ty)
+        fields.find(|(original, _)| ptr::eq(*original, field.original)).map(|(_, attrs)| attrs)
+    }
+
+    fn field(&self, field: &Field) -> Option<&syn::Type> {
+        self.attrs(field)?.stand_in.as_ref()
+    }
+
+    fn allows_precision_loss(&self, field: &Field) -> bool {
+        self.attrs(field).is_some_and(|attrs| attrs.allows_precision_loss)
     }
 
     fn with(&self, field: &Field) -> Option<&syn::Path> {
@@ -342,32 +368,43 @@ impl<'a> Taba<'a> {
     }
 }
 
-/// The type `#[taba(...)]` names.
-fn stand_in(ctxt: &Ctxt, direction: Direction, attrs: &[Attribute]) -> Option<syn::Type> {
-    let mut stand_in = None;
-    for attr in attrs.iter().filter(|attr| attr.path().is_ident("taba")) {
-        let parsed = attr.parse_nested_meta(|meta| {
-            let keys = ["with", "serialize_with", "deserialize_with"];
-            if !keys.iter().any(|key| meta.path.is_ident(key)) {
-                return Err(meta.error("unknown `taba` attribute"));
+/// What `#[taba(...)]` says on a type or field.
+#[derive(Default)]
+struct Attrs {
+    stand_in: Option<syn::Type>,
+    allows_precision_loss: bool,
+}
+
+impl Attrs {
+    fn parse(ctxt: &Ctxt, direction: Direction, attrs: &[Attribute]) -> Self {
+        let mut parsed = Self::default();
+        for attr in attrs.iter().filter(|attr| attr.path().is_ident("taba")) {
+            let result = attr.parse_nested_meta(|meta| {
+                let key = meta.path.require_ident()?.to_string();
+                let duplicate = match key.as_str() {
+                    "allow_precision_loss" => mem::replace(&mut parsed.allows_precision_loss, true),
+                    "with" | "serialize_with" | "deserialize_with" => {
+                        let ty: syn::Type = meta.value()?.parse::<LitStr>()?.parse()?;
+                        let applies = key == "with" || key == direction.with_key();
+                        applies && parsed.stand_in.replace(ty).is_some()
+                    }
+                    _ => return Err(meta.error("unknown `taba` attribute")),
+                };
+
+                if duplicate {
+                    return Err(meta.error(format!("duplicate `taba` attribute `{key}`")));
+                }
+
+                Ok(())
+            });
+
+            if let Err(error) = result {
+                ctxt.syn_error(error);
             }
-            let ty: syn::Type = meta.value()?.parse::<LitStr>()?.parse()?;
-            let applies = meta.path.is_ident("with") || meta.path.is_ident(direction.with_key());
-            if !applies {
-                return Ok(());
-            }
-            if stand_in.is_some() {
-                let key = meta.path.require_ident()?;
-                return Err(meta.error(format!("duplicate `taba` attribute `{key}`")));
-            }
-            stand_in = Some(ty);
-            Ok(())
-        });
-        if let Err(error) = parsed {
-            ctxt.syn_error(error);
         }
+
+        parsed
     }
-    stand_in
 }
 
 /// The `remote` type's function beside the one serde calls, like `Def::__taba_output`.
@@ -423,6 +460,9 @@ struct Expander<'a> {
     taba: &'a Taba<'a>,
     source: Source<'a>,
 
+    /// The JSON without `#[taba(allow_precision_loss)]`.
+    lossless: Vec<Json<'a>>,
+
     /// The type parameters its TypeScript declaration takes, in order.
     parameters: Vec<Ident>,
 }
@@ -444,7 +484,7 @@ impl<'a> Expander<'a> {
         taba: &'a Taba<'a>,
     ) -> Self {
         let transparent = container.data.all_fields().find(|field| field.attrs.transparent());
-        let through = taba.container.as_ref().or(direction.converted(&container.attrs));
+        let through = taba.container.stand_in.as_ref().or(direction.converted(&container.attrs));
         let (source, described): (_, Vec<_>) = match (through, transparent) {
             (Some(ty), _) => (Source::Through(Json::Type(ty)), Vec::new()),
             (None, Some(field)) => (Source::Through(taba.json(field)), vec![field]),
@@ -466,6 +506,15 @@ impl<'a> Expander<'a> {
         let used = generics.type_params().filter(|param| mentions.0.contains(&param.ident));
         let parameters = used.map(|param| param.ident.clone()).collect();
 
+        let lossless = match taba.container.allows_precision_loss {
+            true => Vec::new(),
+            false => {
+                let fields = described.iter().filter(|field| !taba.allows_precision_loss(field));
+                let fields = fields.map(|field| taba.json(field));
+                through.map(Json::Type).into_iter().chain(fields).collect()
+            }
+        };
+
         for field in described {
             if direction.hides(&field.attrs)
                 && taba.field(field).is_none()
@@ -480,7 +529,7 @@ impl<'a> Expander<'a> {
             }
         }
 
-        let expander = Self { direction, container, taba, source, parameters };
+        let expander = Self { direction, container, taba, source, lossless, parameters };
         expander.refuse(ctxt);
         expander
     }
@@ -548,6 +597,7 @@ impl<'a> Expander<'a> {
         let trait_impl = self.trait_impl(&reference);
         let request = self.request(&named);
         let remote = self.remote();
+        let integer_checks = self.lossless.iter().map(|json| self.integer_check(*json));
         quote! {
             const _: () = {
                 use ::taba::__private::typescript as _taba;
@@ -557,6 +607,7 @@ impl<'a> Expander<'a> {
                 #trait_impl
                 #request
                 #remote
+                #(#integer_checks)*
             };
         }
     }
@@ -649,21 +700,38 @@ impl<'a> Expander<'a> {
         }
     }
 
-    /// The `Request` impl, for a type that isn't generic in TypeScript.
+    /// The `Request` impl and its procedure's checks, for a type that isn't generic.
     fn request(&self, named: &Tokens) -> Option<Tokens> {
-        let (Direction::Input, []) = (self.direction, &*self.parameters) else { return None };
+        let Direction::Input = self.direction else { return None };
+        if !self.container.generics.params.is_empty() {
+            return None;
+        }
+
         let ident = &self.container.ident;
         let name = ident.unraw().to_string().to_lower_camel_case();
-        let (impl_generics, ty_generics, where_clause) = self.container.generics.split_for_impl();
+        let procedure = quote!(::taba::__private::procedure);
+        let checks = quote_spanned! {ident.span()=>
+            // unused when the type is a procedure
+            #[allow(unused_imports)]
+            use #procedure::NotProcedure as _;
+
+            const _: () = <_taba::HoldsLossyInteger<{ #procedure::Lossy::<#ident>::OUTPUT }>
+                as #procedure::LosslessOutput>::CHECKED;
+            const _: () = <_taba::HoldsLossyInteger<{ #procedure::Lossy::<#ident>::ERROR }>
+                as #procedure::LosslessError>::CHECKED;
+        };
+
         Some(quote! {
             #[diagnostic::do_not_recommend]
-            impl #impl_generics _taba::Request for #ident #ty_generics #where_clause {
+            impl _taba::Request for #ident {
                 const __NAME: &'static str = #name;
 
                 fn named() -> &'static _taba::Named {
                     #named()
                 }
             }
+
+            #checks
         })
     }
 
@@ -684,6 +752,31 @@ impl<'a> Expander<'a> {
                 }
             }
         })
+    }
+
+    /// A const that fails to compile if `json` holds a lossy integer.
+    fn integer_check(&self, json: Json) -> Tokens {
+        let mut replace =
+            ReplaceGenerics { generics: self.container.generics, parameters: &self.parameters };
+        let mut ty = json.ty().clone();
+        replace.visit_type_mut(&mut ty);
+        let shape = match json {
+            Json::Type(_) => self.direction.shape(Json::Type(&ty)),
+            Json::With { with, .. } => {
+                let mut with = with.clone();
+                replace.visit_path_mut(&mut with);
+                self.direction.shape(Json::With { with: &with, ty: &ty })
+            }
+        };
+
+        // the last token's span on `>` makes the error underline the whole type
+        let first = json.ty().span();
+        let tokens = json.ty().to_token_stream().into_iter();
+        let close = quote_spanned!(tokens.last().map_or(first, |token| token.span())=> >);
+        let holds = quote_spanned! {first=>
+            _taba::HoldsLossyInteger<{ _taba::Shape::holds_lossy_integer(&#shape) }#close
+        };
+        quote_spanned!(first=> const _: () = <#holds as _taba::Lossless>::CHECKED;)
     }
 
     /// A reference to the type, with each parameter it uses as an argument.
@@ -921,20 +1014,66 @@ impl<'ast> Visit<'ast> for Mentions {
     }
 }
 
+/// Replaces the generics in a field's type, which its check can't name.
+///
+/// ```rust,ignore
+/// struct Page<'a, T, const N: usize> {
+///     items: Vec<T>,              // Vec<Parameter<0>>
+///     name: &'a str,              // &'static str
+///     size: PhantomData<[u8; N]>, // PhantomData<()>
+/// }
+/// ```
+struct ReplaceGenerics<'a> {
+    generics: &'a Generics,
+    parameters: &'a [Ident],
+}
+
+impl VisitMut for ReplaceGenerics<'_> {
+    fn visit_lifetime_mut(&mut self, lifetime: &mut syn::Lifetime) {
+        if self.generics.lifetimes().any(|param| param.lifetime == *lifetime) {
+            *lifetime = syn::Lifetime::new("'static", lifetime.span());
+        }
+    }
+
+    fn visit_path_mut(&mut self, path: &mut syn::Path) {
+        // its JSON is `null` whatever it holds, even a const parameter
+        if let Some(segment) = path.segments.last_mut()
+            && segment.ident == "PhantomData"
+        {
+            segment.arguments = syn::PathArguments::AngleBracketed(parse_quote!(<()>));
+            return;
+        }
+        visit_mut::visit_path_mut(self, path);
+    }
+
+    fn visit_type_mut(&mut self, ty: &mut syn::Type) {
+        if let syn::Type::Path(path) = ty
+            && path.qself.is_none()
+            && let Some(ident) = path.path.get_ident()
+            && self.generics.type_params().any(|param| param.ident == *ident)
+        {
+            *ty = placeholder(ident, self.parameters);
+            return;
+        }
+        visit_mut::visit_type_mut(self, ty);
+    }
+}
+
 /// The generated `named`, with an argument for each generic parameter.
 ///
-/// A type parameter the shape uses gets its placeholder, and any other gets `()`. A const
-/// parameter is passed as itself.
+/// A const parameter is passed as itself.
 fn named(generics: &Generics, parameters: &[Ident]) -> Tokens {
-    let placeholders = generics.type_params().map(|param| {
-        match parameters.iter().position(|parameter| *parameter == param.ident) {
-            Some(index) => quote!(_taba::Parameter<#index>),
-            // any type, since nothing reads it
-            None => quote!(()),
-        }
-    });
+    let placeholders = generics.type_params().map(|param| placeholder(&param.ident, parameters));
     let consts = generics.const_params().map(|param| &param.ident);
     quote!(named::<#(#placeholders,)* #(#consts),*>)
+}
+
+/// A type parameter's stand-in, in `named` and [`ReplaceGenerics`].
+fn placeholder(param: &Ident, parameters: &[Ident]) -> syn::Type {
+    match parameters.iter().position(|parameter| parameter == param) {
+        Some(index) => parse_quote!(_taba::Parameter<#index>),
+        None => parse_quote!(()),
+    }
 }
 
 fn literal(name: &str) -> Tokens {

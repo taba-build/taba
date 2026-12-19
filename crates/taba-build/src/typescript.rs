@@ -99,8 +99,11 @@ impl Declarations {
                     self.add_all(parts);
                 }
             }
+
+            // purposefully exhaustive
             Shape::Boolean
             | Shape::Number
+            | Shape::LossyInteger
             | Shape::String
             | Shape::Null
             | Shape::Never
@@ -228,7 +231,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         let ts = self.file.ts;
         match shape {
             Shape::Boolean => ts.boolean(),
-            Shape::Number => ts.number(),
+            Shape::Number | Shape::LossyInteger => ts.number(),
             Shape::String => ts.string(),
             Shape::Null => ts.null(),
             Shape::Never => ts.never(),
