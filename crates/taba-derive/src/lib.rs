@@ -82,14 +82,13 @@
 
 use std::{mem, ptr};
 
-use heck::ToLowerCamelCase;
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{ToTokens, quote, quote_spanned};
 use serde_derive_internals::{
     Ctxt, Derive,
     ast::{Container, Data, Field, Style, Variant},
-    attr::{self, Identifier, TagType},
+    attr::{self, Identifier, RenameRule, TagType},
     name::MultiName,
     replace_receiver,
 };
@@ -708,7 +707,7 @@ impl<'a> Expander<'a> {
         }
 
         let ident = &self.container.ident;
-        let name = ident.unraw().to_string().to_lower_camel_case();
+        let name = RenameRule::CamelCase.apply_to_variant(&ident.unraw().to_string());
         let procedure = quote!(::taba::__private::procedure);
         let checks = quote_spanned! {ident.span()=>
             // unused when the type is a procedure
