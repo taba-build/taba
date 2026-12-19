@@ -141,6 +141,18 @@ declare namespace generate.game {
       ]
     >;
   }
+  /** A range of depths, from top to bottom. */
+  export type Depths<Idx> = {
+    top: Idx;
+    bottom: Idx;
+  };
+  export namespace Depths {
+    /** A range of depths, from top to bottom. */
+    export type Input<Idx> = {
+      top: Idx;
+      bottom: Idx;
+    };
+  }
   /** Something that happened at the mine. */
   export type Event =
     | $OutputWithParts<
@@ -170,6 +182,12 @@ declare namespace generate.game {
           kind: "Changed";
         },
         [$.generate.game.Weather]
+      >
+    | $OutputWithParts<
+        {
+          kind: "Surveyed";
+        },
+        [$.generate.game.Depths<number>]
       >;
   export namespace Event {
     /** Something that happened at the mine. */
@@ -219,6 +237,12 @@ declare namespace generate.game {
             kind: "Stored";
           },
           [$.generate.game.Boost.Input]
+        >
+      | $InputWithParts<
+          {
+            kind: "Surveyed";
+          },
+          [$.generate.game.Depths.Input<number>]
         >;
   }
   /** The next tick's forecast. */
@@ -415,6 +439,18 @@ declare namespace generate.game {
     >;
   }
   export type Unreachable = never;
+  /** A seam of ore, between two depths. */
+  export type Vein = {
+    ore: string;
+    depths: $.generate.game.Depths<number>;
+  };
+  export namespace Vein {
+    /** A seam of ore, between two depths. */
+    export type Input = {
+      ore: string;
+      depths: $.generate.game.Depths.Input<number>;
+    };
+  }
   /** A wagon of ore, by kind. */
   export type Wagon = $OutputWithParts<
     {

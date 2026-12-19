@@ -145,6 +145,7 @@ void ([
   { kind: 3 },
   { kind: "Calmed" },
   { kind: "Changed", Clear: null },
+  { kind: "Surveyed", top: 2, bottom: 7 },
 ] satisfies $.generate.game.Event[]);
 
 // `Event` as serde_json reads it
@@ -162,7 +163,20 @@ void ([
   { kind: "Faded" },
   // @ts-expect-error serde_json: missing field `rate`
   { kind: "Stored" },
+  { kind: "Surveyed", top: 2, bottom: 7 },
+  // @ts-expect-error serde_json: missing field `top`
+  { kind: "Surveyed", start: 2, end: 7 },
 ] satisfies $.generate.game.Event.Input[]);
+
+// `Vein` as serde_json writes it
+void ([{ ore: "copper", depths: { top: 3, bottom: 9 } }] satisfies $.generate.game.Vein[]);
+
+// `Vein` as serde_json reads it
+void ([
+  { ore: "tin", depths: { top: 1, bottom: 4 } },
+  // @ts-expect-error serde_json: missing field `top` at line 1 column 41
+  { ore: "tin", depths: { start: 1, end: 4 } },
+] satisfies $.generate.game.Vein.Input[]);
 
 // `Lull` as serde_json writes it
 void ([{}] satisfies $.generate.game.Lull[]);

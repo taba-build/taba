@@ -3,6 +3,7 @@
 [Introduction](README.md)
 
 - [Enums](enums.md)
+- [Other crates' types](other-crates.md)
 
 # RPC
 

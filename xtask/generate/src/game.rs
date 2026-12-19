@@ -1,7 +1,7 @@
 //! An idle game's types, and what serde_json writes and reads for them.
 #![expect(dead_code, reason = "the types exist for their shapes")]
 
-use std::{collections::BTreeMap, marker::PhantomData};
+use std::{collections::BTreeMap, marker::PhantomData, ops::Range};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -283,6 +283,7 @@ enum Event {
     Boosted(Option<Boost>),
     Faded(Spent),
     Stored(Reserve),
+    Surveyed(#[serde(with = "Depths")] Range<u32>),
 }
 
 /// A boost that ran out.
@@ -293,6 +294,26 @@ struct Spent(Option<Boost>);
 #[derive(Serialize, Deserialize, Output, Input)]
 #[serde(transparent)]
 struct Reserve(Option<Boost>);
+
+/// A seam of ore, between two depths.
+#[derive(Serialize, Deserialize, Output, Input)]
+struct Vein {
+    ore: String,
+
+    #[serde(with = "Depths")]
+    depths: Range<u32>,
+}
+
+/// A range of depths, from top to bottom.
+#[derive(Serialize, Deserialize, Output, Input)]
+#[serde(remote = "Range")]
+struct Depths<Idx> {
+    #[serde(rename = "top")]
+    start: Idx,
+
+    #[serde(rename = "bottom")]
+    end: Idx,
+}
 
 /// Ore by kind, whatever names the kind.
 #[derive(Serialize, Output)]
@@ -330,6 +351,7 @@ pub(crate) fn client() -> TypeScript {
         .both::<Parcel<Weather>>()
         .both::<Parcel<Option<Boost>>>()
         .both::<Event>()
+        .both::<Vein>()
         .output::<Tally<String>>()
 }
 
@@ -436,6 +458,7 @@ pub(crate) fn cases() -> Cases {
         Event::Sold(ore([("kind", 3)])),
         Event::Calmed(Calm),
         Event::Changed(Weather::Clear),
+        Event::Surveyed(2..7),
     ]);
     cases.input::<Event>(&[
         r#"{"kind":"Bought","price":40}"#,
@@ -447,6 +470,14 @@ pub(crate) fn cases() -> Cases {
         r#"{"kind":"Boosted"}"#,
         r#"{"kind":"Faded"}"#,
         r#"{"kind":"Stored"}"#,
+        r#"{"kind":"Surveyed","top":2,"bottom":7}"#,
+        r#"{"kind":"Surveyed","start":2,"end":7}"#,
+    ]);
+
+    cases.output(&[Vein { ore: "copper".to_owned(), depths: 3..9 }]);
+    cases.input::<Vein>(&[
+        r#"{"ore":"tin","depths":{"top":1,"bottom":4}}"#,
+        r#"{"ore":"tin","depths":{"start":1,"end":4}}"#,
     ]);
 
     cases.output(&[Lull {}]);
