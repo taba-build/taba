@@ -9,3 +9,7 @@
 
 - [Procedures](procedures.md)
 - [Tauri](tauri.md)
+
+---
+
+[Architecture](architecture.md)
