@@ -2,10 +2,10 @@
 
 <!-- ANCHOR: pitch -->
 
-Taba is a [Rolldown]-based TypeScript bundler **for** Rust using [serde].
+Taba brings your [serde] types to TypeScript as [`serde_json`] reads and writes them.
 
-[Rolldown]: https://rolldown.rs/
 [serde]: https://serde.rs/
+[`serde_json`]: https://docs.rs/serde_json
 
 <!-- ANCHOR_END: pitch -->
 

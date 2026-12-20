@@ -2,9 +2,8 @@
 
 {{#include ../../README.md:pitch}}
 
-Taba parses serde attributes with serde's own parser, and `serde_json` does every read and write.
-TypeScript names each type by its Rust path, so `app::Todo` is `app.Todo` and
-`serde_json::value::Value` is `serde_json.value.Value`.
+It parses serde attributes with serde's own parser. TypeScript names each type by its Rust path, so
+`app::Todo` is `app.Todo` and `serde_json::value::Value` is `serde_json.value.Value`.
 
 A serde type, as TypeScript sees it:
 
@@ -23,7 +22,7 @@ struct Todo {
 }
 ```
 
-`Todo` is what [`serde_json`] writes, and `Todo.Input` is what it reads:
+`Todo` is what `serde_json` writes, and `Todo.Input` is what it reads:
 
 ```ts
 import type { app } from "./bindings";
@@ -61,5 +60,3 @@ const { value: todo } = await addTodo({ title: "ship docs" });
 The RPC has no transport of its own. [`taba-tauri`](tauri.md) carries it over Tauri's `invoke` and
 passes every command Taba doesn't answer to your existing handler, so an app moves over one command
 at a time.
-
-[`serde_json`]: https://docs.rs/serde_json

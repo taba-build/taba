@@ -1,4 +1,4 @@
-//! Taba's build-time bundler
+//! Taba's build tools
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(feature = "bundle")]
