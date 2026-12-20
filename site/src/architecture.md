@@ -32,6 +32,14 @@ field Rust always sends. So `Todo` is what Rust writes, and `Todo.Input` is what
 The derives read your serde attributes with serde's own parser, so TypeScript sees them the way
 `serde_json` does.
 
+### Can TypeScript send back what Rust sent?
+
+Yes. A plain `JSON.parse` rounds a `u64` id past 2<sup>53</sup>, and `JSON.stringify` writes `-0.0`
+as `0`. Taba's TypeScript sends both back the way Rust wrote them.
+
+Taba keeps serde's own limits as they are. An untagged enum still reads as its first matching
+variant, from TypeScript or from Rust.
+
 ### Why are the names so long?
 
 `app.todos.Todo` is the Rust path `app::todos::Todo`, crate first, so a `Todo` from another module
