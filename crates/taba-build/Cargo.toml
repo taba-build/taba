@@ -13,9 +13,21 @@ readme.workspace = true
 all-features = true
 
 [features]
-bundle = ["dep:taba-rolldown", "dep:tokio"]
-typescript = ["dep:sugar_path", "dep:taba", "dep:taba-rolldown"]
-test = ["typescript", "dep:serde_core", "dep:serde_json"]
+bundle = [
+  "dep:taba-rolldown",
+  "taba-rolldown/rolldown",
+  "taba-rolldown/rolldown_common",
+  "taba-rolldown/rolldown_error",
+  "dep:tokio",
+]
+typescript = [
+  "dep:sugar_path",
+  "dep:taba",
+  "dep:taba-rolldown",
+  "taba-rolldown/oxc",
+  "taba-rolldown/oxc_sourcemap",
+]
+test = ["typescript", "dep:serde_core", "dep:serde_json", "serde_json/preserve_order"]
 
 [dependencies]
 serde_core = { workspace = true, optional = true }

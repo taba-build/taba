@@ -4375,6 +4375,7 @@ version = "0.0.2"
 dependencies = [
  "oxc",
  "oxc_resolver",
+ "oxc_sourcemap",
  "rolldown",
  "rolldown_common",
  "rolldown_dev_common",

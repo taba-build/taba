@@ -14,7 +14,7 @@ use taba_rolldown::{
         span::{GetSpan, SourceType, Span},
         syntax::{line_terminator::is_line_terminator, scope::ScopeFlags},
     },
-    rolldown_sourcemap::SourceMapBuilder,
+    oxc_sourcemap::SourceMapBuilder,
 };
 
 use super::super::Origins;
@@ -155,7 +155,7 @@ fn positions(text: &str, offsets: impl Iterator<Item = u32>) -> impl Iterator<It
 mod tests {
     use std::panic::Location;
 
-    use taba_rolldown::rolldown_sourcemap::OwnedSourceMap;
+    use taba_rolldown::oxc_sourcemap::OwnedSourceMap;
 
     use super::map;
     use crate::typescript::{Origin, Origins};
