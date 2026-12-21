@@ -92,7 +92,7 @@ impl Module<'_> {
         let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
         let names = names.into_iter().map(|(imported, local)| ts.specifier(imported.0, local));
         let types = format!("{}{FILE_SCRIPT}", "../".repeat(self.path.len()));
-        let imports = [printer.import_types(&types), ts.import_type(names, RPC)];
+        let imports = [ts.import_type(names, RPC), printer.import_types(&types)];
         let body = self
             .procedures
             .iter()
@@ -121,10 +121,12 @@ pub(super) fn root_script(ts: Ts<'_>) -> File<'_> {
 /// The client's `index.d.ts`, declaring every type in `types`, and `connect` if it `connects`.
 pub(super) fn types_file<'a>(ts: Ts<'a>, types: &Declarations, connects: bool) -> File<'a> {
     let mut printer = Printer::new(ts);
-    let mut imports = vec![printer.import_types(&format!("./{FILE_SCRIPT}"))];
-    if connects {
-        imports.extend([import_private(ts), export_connect(ts)]);
-    }
+    let types_import = printer.import_types(&format!("./{FILE_SCRIPT}"));
+    let imports = if connects {
+        vec![import_private(ts), types_import, export_connect(ts)]
+    } else {
+        vec![types_import]
+    };
 
     let mut body = types.modules(&mut printer);
     let crates = types.crates();
