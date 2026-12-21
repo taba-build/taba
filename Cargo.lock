@@ -242,6 +242,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "build-intent"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "023e4063499a1666b385b9ca359766e879ebeb05196350a99866c501280d2d13"
+dependencies = [
+ "build-rs",
+]
+
+[[package]]
+name = "build-rs"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f33498dde6d47bf09454b1c7221c888ddb2a59000b3b45fa155627d98fcb646e"
+dependencies = [
+ "unicode-ident",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4350,6 +4368,7 @@ dependencies = [
 name = "taba-build"
 version = "0.0.2"
 dependencies = [
+ "build-intent",
  "insta",
  "serde_core",
  "serde_json",

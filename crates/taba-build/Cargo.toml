@@ -14,10 +14,13 @@ all-features = true
 
 [features]
 bundle = [
+  "dep:build-intent",
   "dep:taba-rolldown",
   "taba-rolldown/rolldown",
   "taba-rolldown/rolldown_common",
   "taba-rolldown/rolldown_error",
+  "taba-rolldown/rolldown_plugin",
+  "taba-rolldown/rolldown_utils",
   "dep:tokio",
 ]
 typescript = [
@@ -30,6 +33,7 @@ typescript = [
 test = ["typescript", "dep:serde_core", "dep:serde_json", "serde_json/preserve_order"]
 
 [dependencies]
+build-intent = { workspace = true, optional = true }
 serde_core = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true, features = ["alloc"] }
 sugar_path = { workspace = true, optional = true }

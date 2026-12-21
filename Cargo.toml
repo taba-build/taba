@@ -11,6 +11,7 @@ taba-derive = { version = "=0.0.2", path = "crates/taba-derive" }
 taba-rolldown = { version = "=0.0.2", path = "crates/taba-rolldown" }
 
 # dependencies
+build-intent = { version = "0.1.2", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }
 insta = { version = "1.49.0", default-features = false }
 proc-macro2 = { version = "1.0.107", default-features = false }

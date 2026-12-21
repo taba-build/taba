@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use build_intent::ChangedFile;
 use taba_rolldown::rolldown_error::BuildDiagnostic;
 
 /// Failed to bundle a module.
@@ -14,6 +15,7 @@ enum Kind {
     NotUtf8(PathBuf),
     Runtime(io::Error),
     Bundle { module: PathBuf, diagnostics: Vec<BuildDiagnostic> },
+    Changed { module: PathBuf, changed: Vec<ChangedFile> },
 }
 
 impl BundleError {
@@ -28,6 +30,10 @@ impl BundleError {
     pub(crate) fn bundle(module: &Path, diagnostics: Vec<BuildDiagnostic>) -> Self {
         Self(Kind::Bundle { module: module.to_path_buf(), diagnostics })
     }
+
+    pub(crate) fn changed(module: &Path, changed: Vec<ChangedFile>) -> Self {
+        Self(Kind::Changed { module: module.to_path_buf(), changed })
+    }
 }
 
 impl fmt::Display for BundleError {
@@ -40,6 +46,10 @@ impl fmt::Display for BundleError {
             Kind::Bundle { module, diagnostics } => {
                 write!(f, "failed bundle of {}:", module.display())?;
                 diagnostics.iter().try_for_each(|diagnostic| write!(f, "\n{diagnostic}"))
+            }
+            Kind::Changed { module, changed } => {
+                write!(f, "failed bundle of {}:", module.display())?;
+                changed.iter().try_for_each(|file| write!(f, "\n{file}"))
             }
         }
     }
