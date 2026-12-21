@@ -81,12 +81,11 @@ impl fmt::Display for Cases {
 /// Written as text, since oxc's codegen won't print a comment before an array element.
 impl fmt::Display for Group {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let named = named(self.shape);
-        let verb = match named.direction {
-            Direction::Output => "writes",
-            Direction::Input => "reads",
-        };
-        writeln!(f, "// `{}` as serde_json {verb} it", named.name)?;
+        let Named { name, direction, .. } = named(self.shape);
+        match direction {
+            Direction::Output => writeln!(f, "// `{name}` as JSON.parse reads it from serde_json")?,
+            Direction::Input => writeln!(f, "// `{name}` as serde_json reads it")?,
+        }
         f.write_str("void ([\n")?;
         for Case { json, error } in &self.cases {
             if let Some(error) = error {

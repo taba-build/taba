@@ -1,6 +1,6 @@
 import type * as $ from "./client/index.js";
 
-// `Mine` as serde_json writes it
+// `Mine` as JSON.parse reads it from serde_json
 void ([
   {
     ore: { copper: 12 },
@@ -49,7 +49,7 @@ void ([
   { eta: 3 },
 ] satisfies $.generate.game.Buy.Input[]);
 
-// `Cart` as serde_json writes it
+// `Cart` as JSON.parse reads it from serde_json
 void ([{ pulled_by: "mule", copper: 3 }, { pulled_by: 7 }] satisfies $.generate.game.Cart[]);
 
 // `Cart` as serde_json reads it
@@ -59,7 +59,7 @@ void ([
   { pulled_by: "mule", copper: "lots" },
 ] satisfies $.generate.game.Cart.Input[]);
 
-// `Claim` as serde_json writes it
+// `Claim` as JSON.parse reads it from serde_json
 void ([{ owner: "ana", copper: "rich" }] satisfies $.generate.game.Claim[]);
 
 // `Claim` as serde_json reads it
@@ -69,7 +69,7 @@ void ([
   { owner: "ana", copper: 1 },
 ] satisfies $.generate.game.Claim.Input[]);
 
-// `Train` as serde_json writes it
+// `Train` as JSON.parse reads it from serde_json
 void ([{ engine: 5, load: 2 }] satisfies $.generate.game.Train[]);
 
 // `Train` as serde_json reads it
@@ -79,7 +79,7 @@ void ([
   { engine: "steam", load: 2, copper: "x" },
 ] satisfies $.generate.game.Train.Input[]);
 
-// `Stockpile` as serde_json writes it
+// `Stockpile` as JSON.parse reads it from serde_json
 void ([{ rate: 1, copper: 2 }] satisfies $.generate.game.Stockpile[]);
 
 // `Stockpile` as serde_json reads it
@@ -89,13 +89,13 @@ void ([
   { copper: 2 },
 ] satisfies $.generate.game.Stockpile.Input[]);
 
-// `Hold` as serde_json writes it
+// `Hold` as JSON.parse reads it from serde_json
 void ([{ owner: "ana" }, { owner: "ana", copper: 1 }] satisfies $.generate.game.Hold[]);
 
 // `Hold` as serde_json reads it
 void ([{ owner: "ana" }] satisfies $.generate.game.Hold.Input[]);
 
-// `Notebook` as serde_json writes it
+// `Notebook` as JSON.parse reads it from serde_json
 void ([{ author: "ana", copper: "seen twice" }] satisfies $.generate.game.Notebook[]);
 
 // `Notebook` as serde_json reads it
@@ -105,7 +105,7 @@ void ([
   { author: 5 },
 ] satisfies $.generate.game.Notebook.Input[]);
 
-// `Forecast` as serde_json writes it
+// `Forecast` as JSON.parse reads it from serde_json
 void ([
   { tick: 1, Clear: null },
   { tick: 1, Storm: { strength: 2 }, rate: 3 },
@@ -119,13 +119,13 @@ void ([
   { tick: 1, Clear: "Clear" },
 ] satisfies $.generate.game.Forecast.Input[]);
 
-// `Parcel` as serde_json writes it
+// `Parcel` as JSON.parse reads it from serde_json
 void ([{ weight: 1 }] satisfies $.generate.game.Parcel<$.generate.game.Calm>[]);
 
-// `Parcel` as serde_json writes it
+// `Parcel` as JSON.parse reads it from serde_json
 void ([{ weight: 1, Clear: null }] satisfies $.generate.game.Parcel<$.generate.game.Weather>[]);
 
-// `Parcel` as serde_json writes it
+// `Parcel` as JSON.parse reads it from serde_json
 void ([
   { weight: 1 },
   { weight: 1, rate: 3 },
@@ -142,7 +142,7 @@ void ([
 // `Parcel` as serde_json reads it
 void ([{ weight: 1 }] satisfies $.generate.game.Parcel.Input<$.generate.game.Boost.Input | null>[]);
 
-// `Event` as serde_json writes it
+// `Event` as JSON.parse reads it from serde_json
 void ([
   { kind: "Bought", price: 40 },
   { kind: "Sold", copper: 3 },
@@ -172,7 +172,7 @@ void ([
   { kind: "Surveyed", start: 2, end: 7 },
 ] satisfies $.generate.game.Event.Input[]);
 
-// `Vein` as serde_json writes it
+// `Vein` as JSON.parse reads it from serde_json
 void ([{ ore: "copper", depths: { top: 3, bottom: 9 } }] satisfies $.generate.game.Vein[]);
 
 // `Vein` as serde_json reads it
@@ -182,7 +182,7 @@ void ([
   { ore: "tin", depths: { start: 1, end: 4 } },
 ] satisfies $.generate.game.Vein.Input[]);
 
-// `Lull` as serde_json writes it
+// `Lull` as JSON.parse reads it from serde_json
 void ([{}] satisfies $.generate.game.Lull[]);
 
 // `Lull` as serde_json reads it
