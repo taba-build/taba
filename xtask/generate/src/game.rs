@@ -66,7 +66,7 @@ struct Mine<'a> {
 struct Age(u64);
 
 /// The weather over the mine.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 enum Weather {
     Clear,
     Storm { strength: u32 },
@@ -85,7 +85,7 @@ trait Freight {}
 impl Freight for shop::Generator {}
 
 /// A boost the mine is under.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Boost {
     /// How many times faster it digs.
     rate: u32,
@@ -112,7 +112,7 @@ mod shop {
     use taba::{AsyncIter, Input, Output, Procedure};
 
     /// A generator for sale.
-    #[derive(Serialize, Deserialize, Output, Input)]
+    #[derive(Debug, Serialize, Deserialize, Output, Input)]
     pub(super) struct Generator {
         /// What it costs, in ore.
         pub(super) price: u32,
@@ -182,7 +182,7 @@ impl Procedure for Export {
 }
 
 /// A cart of ore, by kind.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Cart {
     /// What pulls it.
     pulled_by: String,
@@ -192,7 +192,7 @@ struct Cart {
 }
 
 /// A claim on a vein.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Claim {
     owner: String,
 
@@ -206,7 +206,7 @@ struct Claim {
 }
 
 /// A train, and the wagon it pulls.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Train {
     engine: String,
 
@@ -215,7 +215,7 @@ struct Train {
 }
 
 /// A wagon of ore, by kind.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Wagon {
     load: u32,
 
@@ -224,7 +224,7 @@ struct Wagon {
 }
 
 /// Ore piled up under a boost, by kind.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Stockpile {
     #[serde(flatten)]
     boost: Boost,
@@ -234,7 +234,7 @@ struct Stockpile {
 }
 
 /// A hold, and its ore by kind once it has some.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Hold {
     owner: String,
 
@@ -243,7 +243,7 @@ struct Hold {
 }
 
 /// The surveyor's notes, by vein.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Notebook {
     author: String,
 
@@ -252,7 +252,7 @@ struct Notebook {
 }
 
 /// The next tick's forecast.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Forecast {
     tick: u32,
 
@@ -267,15 +267,15 @@ struct Forecast {
 }
 
 /// No change in the weather.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Calm;
 
 /// A pause between storms.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Lull {}
 
 /// A parcel, whatever it holds.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Parcel<T> {
     weight: u32,
 
@@ -284,7 +284,7 @@ struct Parcel<T> {
 }
 
 /// Something that happened at the mine.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 #[serde(tag = "kind")]
 enum Event {
     Bought(shop::Generator),
@@ -298,16 +298,16 @@ enum Event {
 }
 
 /// A boost that ran out.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Spent(Option<Boost>);
 
 /// A boost kept for later.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 #[serde(transparent)]
 struct Reserve(Option<Boost>);
 
 /// A seam of ore, between two depths.
-#[derive(Serialize, Deserialize, Output, Input)]
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Vein {
     ore: String,
 
@@ -324,6 +324,13 @@ struct Depths<Idx> {
 
     #[serde(rename = "bottom")]
     end: Idx,
+}
+
+/// How the dig rate moved over the last tick.
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
+struct Trend {
+    /// Ore per tick, below zero when it slowed.
+    change: f64,
 }
 
 /// Ore by kind, whatever names the kind.
@@ -363,6 +370,7 @@ pub(crate) fn client() -> TypeScript {
         .both::<Parcel<Option<Boost>>>()
         .both::<Event>()
         .both::<Vein>()
+        .both::<Trend>()
         .output::<Tally<String>>()
 }
 
@@ -416,38 +424,38 @@ pub(crate) fn cases() -> Cases {
         r#"{"eta":3}"#,
     ]);
 
-    cases.output(&[
+    cases.both(&[
         Cart { pulled_by: "mule".to_owned(), ore: ore([("copper", 3)]) },
         Cart { pulled_by: "mule".to_owned(), ore: ore([("pulled_by", 7)]) },
     ]);
     cases.input::<Cart>(&[r#"{"pulled_by":"mule"}"#, r#"{"pulled_by":"mule","copper":"lots"}"#]);
 
     let notes = BTreeMap::from([("copper".to_owned(), "rich".to_owned())]);
-    cases.output(&[Claim { owner: "ana".to_owned(), dug: ore([("copper", 1)]), notes }]);
+    cases.both(&[Claim { owner: "ana".to_owned(), dug: ore([("copper", 1)]), notes }]);
     cases.input::<Claim>(&[r#"{"owner":"ana"}"#, r#"{"owner":"ana","copper":1}"#]);
 
     let wagon = Wagon { load: 2, ore: ore([("engine", 5)]) };
-    cases.output(&[Train { engine: "steam".to_owned(), wagon }]);
+    cases.both(&[Train { engine: "steam".to_owned(), wagon }]);
     cases.input::<Train>(&[
         r#"{"engine":"steam","load":2}"#,
         r#"{"engine":"steam","load":2,"copper":"x"}"#,
     ]);
 
-    cases.output(&[Stockpile { boost: Boost { rate: 1 }, ore: ore([("copper", 2)]) }]);
+    cases.both(&[Stockpile { boost: Boost { rate: 1 }, ore: ore([("copper", 2)]) }]);
     cases.input::<Stockpile>(&[r#"{"rate":1,"copper":2}"#, r#"{"copper":2}"#]);
 
-    cases.output(&[
+    cases.both(&[
         Hold { owner: "ana".to_owned(), ore: None },
         Hold { owner: "ana".to_owned(), ore: Some(ore([("copper", 1)])) },
     ]);
     cases.input::<Hold>(&[r#"{"owner":"ana"}"#]);
 
     let notes = BTreeMap::from([("copper".to_owned(), json!("seen twice"))]);
-    cases.output(&[Notebook { author: "ana".to_owned(), notes }]);
+    cases.both(&[Notebook { author: "ana".to_owned(), notes }]);
     cases.input::<Notebook>(&[r#"{"author":"ana","copper":"seen","tin":[1]}"#, r#"{"author":5}"#]);
 
     let storm = Weather::Storm { strength: 2 };
-    cases.output(&[
+    cases.both(&[
         Forecast { tick: 1, calm: Calm, weather: Weather::Clear, boost: None },
         Forecast { tick: 1, calm: Calm, weather: storm, boost: Some(Boost { rate: 3 }) },
     ]);
@@ -457,9 +465,9 @@ pub(crate) fn cases() -> Cases {
         r#"{"tick":1,"Clear":"Clear"}"#,
     ]);
 
-    cases.output(&[Parcel { weight: 1, contents: Calm }]);
-    cases.output(&[Parcel { weight: 1, contents: Weather::Clear }]);
-    cases.output(&[
+    cases.both(&[Parcel { weight: 1, contents: Calm }]);
+    cases.both(&[Parcel { weight: 1, contents: Weather::Clear }]);
+    cases.both(&[
         Parcel { weight: 1, contents: None::<Boost> },
         Parcel { weight: 1, contents: Some(Boost { rate: 3 }) },
     ]);
@@ -467,7 +475,7 @@ pub(crate) fn cases() -> Cases {
     cases.input::<Parcel<Weather>>(&[r#"{"weight":1,"Clear":null}"#]);
     cases.input::<Parcel<Option<Boost>>>(&[r#"{"weight":1}"#]);
 
-    cases.output(&[
+    cases.both(&[
         Event::Bought(shop::Generator { price: 40 }),
         Event::Sold(ore([("copper", 3)])),
         Event::Sold(ore([("kind", 3)])),
@@ -489,14 +497,16 @@ pub(crate) fn cases() -> Cases {
         r#"{"kind":"Surveyed","start":2,"end":7}"#,
     ]);
 
-    cases.output(&[Vein { ore: "copper".to_owned(), depths: 3..9 }]);
+    cases.both(&[Vein { ore: "copper".to_owned(), depths: 3..9 }]);
     cases.input::<Vein>(&[
         r#"{"ore":"tin","depths":{"top":1,"bottom":4}}"#,
         r#"{"ore":"tin","depths":{"start":1,"end":4}}"#,
     ]);
 
-    cases.output(&[Lull {}]);
+    cases.both(&[Lull {}]);
     cases.input::<Lull>(&["5"]);
+
+    cases.both(&[Trend { change: -0.0 }, Trend { change: f64::NAN }]);
     cases
 }
 

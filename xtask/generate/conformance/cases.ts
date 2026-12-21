@@ -190,3 +190,6 @@ void ([
   // @ts-expect-error serde_json: invalid type: integer `5`, expected struct Lull at line 1 column 1
   5,
 ] satisfies $.generate.game.Lull.Input[]);
+
+// `Trend` as JSON.parse reads it from serde_json
+void ([{ change: -0.0 }, { change: null }] satisfies $.generate.game.Trend[]);

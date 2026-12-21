@@ -1,6 +1,6 @@
 //! What [`serde_json`] writes and reads, using TypeScript's tsc to check declarations.
 
-use std::fmt;
+use std::fmt::{self, Debug};
 
 use serde_core::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -22,6 +22,23 @@ use super::{Declaring, Printer};
 pub struct Cases {
     specifier: &'static str,
     groups: Vec<Group>,
+    round_trips: Vec<RoundTrip>,
+}
+
+/// A value that starts in Rust, goes through TypeScript, and back.
+#[derive(Debug)]
+pub struct RoundTrip {
+    /// Without generic arguments.
+    pub name: &'static str,
+
+    /// As `Debug` prints it.
+    pub value: String,
+
+    /// What serde_json writes for it.
+    pub json: String,
+
+    /// What serde reads from TypeScript's JSON, as `Debug` prints it.
+    pub read: fn(&str) -> String,
 }
 
 /// JSON tsc checks against one declaration, as one array.
@@ -40,7 +57,7 @@ struct Case {
 impl Cases {
     /// Cases with no JSON to check, against the declarations at `specifier`.
     pub fn new(specifier: &'static str) -> Self {
-        Self { specifier, groups: Vec::new() }
+        Self { specifier, groups: Vec::new(), round_trips: Vec::new() }
     }
 
     /// The JSON [`serde_json`] writes for each of `values`, which `T`'s declaration must accept.
@@ -60,6 +77,23 @@ impl Cases {
             Case { json, error }
         });
         self.groups.push(Group { shape: const { &T::__SHAPE }, cases: cases.collect() });
+    }
+
+    /// [`Cases::output`] for `values`, plus a [`RoundTrip`] for each.
+    pub fn both<T: Output + Serialize + DeserializeOwned + Debug>(&mut self, values: &[T]) {
+        self.output(values);
+        let name = named(const { &T::__SHAPE }).name;
+        self.round_trips.extend(values.iter().map(|value| RoundTrip {
+            name,
+            value: format!("{value:?}"),
+            json: serde_json::to_string(value).expect("the case serializes"),
+            read: |json| format!("{:?}", serde_json::from_str::<T>(json)),
+        }));
+    }
+
+    /// Each value [`Cases::both`] took.
+    pub fn round_trips(&self) -> &[RoundTrip] {
+        &self.round_trips
     }
 }
 

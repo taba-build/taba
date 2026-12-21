@@ -14,5 +14,5 @@ pub use self::typescript::client::{TypeScript, WriteError};
 #[cfg(feature = "test")]
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::typescript::cases::Cases;
+    pub use crate::typescript::cases::{Cases, RoundTrip};
 }

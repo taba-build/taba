@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "definitions": "node src/definitions.ts",
-    "rolldown": "node src/rolldown.ts"
+    "rolldown": "node src/rolldown.ts",
+    "round-trips": "node src/round-trips.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

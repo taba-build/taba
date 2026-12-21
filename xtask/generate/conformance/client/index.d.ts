@@ -443,6 +443,18 @@ declare namespace generate.game {
       [$.generate.game.Wagon.Input]
     >;
   }
+  /** How the dig rate moved over the last tick. */
+  export type Trend = {
+    /** Ore per tick, below zero when it slowed. */
+    change: number | null;
+  };
+  export namespace Trend {
+    /** How the dig rate moved over the last tick. */
+    export type Input = {
+      /** Ore per tick, below zero when it slowed. */
+      change: number;
+    };
+  }
   export type Unreachable = never;
   /** A seam of ore, between two depths. */
   export type Vein = {

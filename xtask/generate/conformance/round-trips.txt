@@ -1,0 +1,167 @@
+Cart
+  Rust        Cart { pulled_by: "mule", ore: {"copper": 3} }
+  JSON        {"pulled_by":"mule","copper":3}
+  TypeScript  { pulled_by: 'mule', copper: 3 }
+  JSON        {"pulled_by":"mule","copper":3}
+  Rust        Ok(Cart { pulled_by: "mule", ore: {"copper": 3} })
+
+Cart
+  Rust        Cart { pulled_by: "mule", ore: {"pulled_by": 7} }
+  JSON        {"pulled_by":"mule","pulled_by":7}
+  TypeScript  { pulled_by: 7 }
+  JSON        {"pulled_by":7}
+  Rust        Err(Error("invalid type: integer `7`, expected a string", line: 1, column: 14))
+
+Claim
+  Rust        Claim { owner: "ana", dug: {"copper": 1}, notes: {"copper": "rich"} }
+  JSON        {"owner":"ana","copper":1,"copper":"rich"}
+  TypeScript  { owner: 'ana', copper: 'rich' }
+  JSON        {"owner":"ana","copper":"rich"}
+  Rust        Err(Error("invalid type: string \"rich\", expected u32", line: 1, column: 31))
+
+Train
+  Rust        Train { engine: "steam", wagon: Wagon { load: 2, ore: {"engine": 5} } }
+  JSON        {"engine":"steam","load":2,"engine":5}
+  TypeScript  { engine: 5, load: 2 }
+  JSON        {"engine":5,"load":2}
+  Rust        Err(Error("invalid type: integer `5`, expected a string", line: 1, column: 11))
+
+Stockpile
+  Rust        Stockpile { boost: Boost { rate: 1 }, ore: {"copper": 2} }
+  JSON        {"rate":1,"copper":2}
+  TypeScript  { rate: 1, copper: 2 }
+  JSON        {"rate":1,"copper":2}
+  Rust        Ok(Stockpile { boost: Boost { rate: 1 }, ore: {"copper": 2} })
+
+Hold
+  Rust        Hold { owner: "ana", ore: None }
+  JSON        {"owner":"ana"}
+  TypeScript  { owner: 'ana' }
+  JSON        {"owner":"ana"}
+  Rust        Ok(Hold { owner: "ana", ore: Some({}) })
+
+Hold
+  Rust        Hold { owner: "ana", ore: Some({"copper": 1}) }
+  JSON        {"owner":"ana","copper":1}
+  TypeScript  { owner: 'ana', copper: 1 }
+  JSON        {"owner":"ana","copper":1}
+  Rust        Ok(Hold { owner: "ana", ore: Some({"copper": 1}) })
+
+Notebook
+  Rust        Notebook { author: "ana", notes: {"copper": String("seen twice")} }
+  JSON        {"author":"ana","copper":"seen twice"}
+  TypeScript  { author: 'ana', copper: 'seen twice' }
+  JSON        {"author":"ana","copper":"seen twice"}
+  Rust        Ok(Notebook { author: "ana", notes: {"copper": String("seen twice")} })
+
+Forecast
+  Rust        Forecast { tick: 1, calm: Calm, weather: Clear, boost: None }
+  JSON        {"tick":1,"Clear":null}
+  TypeScript  { tick: 1, Clear: null }
+  JSON        {"tick":1,"Clear":null}
+  Rust        Ok(Forecast { tick: 1, calm: Calm, weather: Clear, boost: None })
+
+Forecast
+  Rust        Forecast { tick: 1, calm: Calm, weather: Storm { strength: 2 }, boost: Some(Boost { rate: 3 }) }
+  JSON        {"tick":1,"Storm":{"strength":2},"rate":3}
+  TypeScript  { tick: 1, Storm: { strength: 2 }, rate: 3 }
+  JSON        {"tick":1,"Storm":{"strength":2},"rate":3}
+  Rust        Ok(Forecast { tick: 1, calm: Calm, weather: Storm { strength: 2 }, boost: Some(Boost { rate: 3 }) })
+
+Parcel
+  Rust        Parcel { weight: 1, contents: Calm }
+  JSON        {"weight":1}
+  TypeScript  { weight: 1 }
+  JSON        {"weight":1}
+  Rust        Ok(Parcel { weight: 1, contents: Calm })
+
+Parcel
+  Rust        Parcel { weight: 1, contents: Clear }
+  JSON        {"weight":1,"Clear":null}
+  TypeScript  { weight: 1, Clear: null }
+  JSON        {"weight":1,"Clear":null}
+  Rust        Ok(Parcel { weight: 1, contents: Clear })
+
+Parcel
+  Rust        Parcel { weight: 1, contents: None }
+  JSON        {"weight":1}
+  TypeScript  { weight: 1 }
+  JSON        {"weight":1}
+  Rust        Ok(Parcel { weight: 1, contents: None })
+
+Parcel
+  Rust        Parcel { weight: 1, contents: Some(Boost { rate: 3 }) }
+  JSON        {"weight":1,"rate":3}
+  TypeScript  { weight: 1, rate: 3 }
+  JSON        {"weight":1,"rate":3}
+  Rust        Ok(Parcel { weight: 1, contents: Some(Boost { rate: 3 }) })
+
+Event
+  Rust        Bought(Generator { price: 40 })
+  JSON        {"kind":"Bought","price":40}
+  TypeScript  { kind: 'Bought', price: 40 }
+  JSON        {"kind":"Bought","price":40}
+  Rust        Ok(Bought(Generator { price: 40 }))
+
+Event
+  Rust        Sold({"copper": 3})
+  JSON        {"kind":"Sold","copper":3}
+  TypeScript  { kind: 'Sold', copper: 3 }
+  JSON        {"kind":"Sold","copper":3}
+  Rust        Ok(Sold({"copper": 3}))
+
+Event
+  Rust        Sold({"kind": 3})
+  JSON        {"kind":"Sold","kind":3}
+  TypeScript  { kind: 3 }
+  JSON        {"kind":3}
+  Rust        Err(Error("invalid type: integer `3`, expected variant identifier", line: 1, column: 9))
+
+Event
+  Rust        Calmed(Calm)
+  JSON        {"kind":"Calmed"}
+  TypeScript  { kind: 'Calmed' }
+  JSON        {"kind":"Calmed"}
+  Rust        Ok(Calmed(Calm))
+
+Event
+  Rust        Changed(Clear)
+  JSON        {"kind":"Changed","Clear":null}
+  TypeScript  { kind: 'Changed', Clear: null }
+  JSON        {"kind":"Changed","Clear":null}
+  Rust        Ok(Changed(Clear))
+
+Event
+  Rust        Surveyed(2..7)
+  JSON        {"kind":"Surveyed","top":2,"bottom":7}
+  TypeScript  { kind: 'Surveyed', top: 2, bottom: 7 }
+  JSON        {"kind":"Surveyed","top":2,"bottom":7}
+  Rust        Ok(Surveyed(2..7))
+
+Vein
+  Rust        Vein { ore: "copper", depths: 3..9 }
+  JSON        {"ore":"copper","depths":{"top":3,"bottom":9}}
+  TypeScript  { ore: 'copper', depths: { top: 3, bottom: 9 } }
+  JSON        {"ore":"copper","depths":{"top":3,"bottom":9}}
+  Rust        Ok(Vein { ore: "copper", depths: 3..9 })
+
+Lull
+  Rust        Lull
+  JSON        {}
+  TypeScript  {}
+  JSON        {}
+  Rust        Ok(Lull)
+
+Trend
+  Rust        Trend { change: -0.0 }
+  JSON        {"change":-0.0}
+  TypeScript  { change: -0 }
+  JSON        {"change":0}
+  Rust        Ok(Trend { change: 0.0 })
+
+Trend
+  Rust        Trend { change: NaN }
+  JSON        {"change":null}
+  TypeScript  { change: null }
+  JSON        {"change":null}
+  Rust        Err(Error("invalid type: null, expected f64", line: 1, column: 14))
