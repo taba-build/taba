@@ -75,11 +75,16 @@ async function pin(version: string) {
   const dependencies = pins.map(
     ([name, req]) => `${name} = { version = "${req}", optional = true }`,
   );
+  const enforced = pins.map(([name, req]) => `${name} = "${req}"`);
   const reexports = pins.map(([name]) => `#[cfg(feature = "${name}")]\npub use ${name};`);
   regenerate("Cargo.toml", [
     "[dependencies]",
     "# optional, so taba only builds the crates it uses",
     ...dependencies,
+    "",
+    "# enforce the pins for Rolldown's own dependencies too, see https://github.com/matklad/macro-dep-test",
+    "[target.'cfg(any())'.dependencies]",
+    ...enforced,
   ]);
   regenerate("src/lib.rs", reexports);
   const pinned = oxcPins.map(([name, req]) => `${name} ${req}`).join("\n");
