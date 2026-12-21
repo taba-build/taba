@@ -51,6 +51,20 @@ From your compiled Rust. Deriving `Output` or `Input` records the shape of a typ
 and where it's defined. `taba-build` writes the TypeScript from those records. They're what let a
 hover show your docs, and go to definition take you back to your Rust.
 
+### Why should my formatter skip taba's TypeScript?
+
+So go-to-definition keeps landing on your Rust. It follows a declaration map, which records where
+each name sits in the file. If a formatter moves a name, the map still points where it was.
+
+Add taba's TypeScript to your formatter's ignore even when git already ignores it:
+
+```jsonc
+// .oxfmtrc.jsonc
+{ "ignorePatterns": ["src/bindings"] }
+```
+
+Otherwise, your editor experience will degrade.
+
 ## RPC
 
 Taba already knows both sides of a call, so it can make the call itself feel native. A procedure is
