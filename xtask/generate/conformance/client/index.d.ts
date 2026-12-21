@@ -2,56 +2,58 @@
 import type * as $ from "./index.js";
 import { "private: not bound by semver, breaks every release. on purpose." as $private } from "@taba-build/rpc/__private/0.0.2";
 export default $private.default;
-type $OutputWithParts<Declared, Parts> = $Expanded<
-  $OutputWithRest<Declared & $AllKnown<Parts>, $AllOutputRest<Parts>>
->;
-type $InputWithParts<Declared, Parts> = $Expanded<
-  $InputWithRest<Declared & $AllKnown<Parts>, $AllInputRest<Parts>>
->;
-type $Expanded<T> = T extends unknown ? { [Key in keyof T]: T[Key] } : never;
-type $Flattened<Part> = Part extends null
-  ? object
-  : Part extends string
-    ? $UnitVariant<Part>
-    : Part extends boolean | number | unknown[]
-      ? never
-      : Part;
-type $UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
-type $AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
-  ? $Known<$Flattened<Part>> & $AllKnown<Tail>
-  : unknown;
-type $Known<Part> = Part extends unknown
-  ? $ObjectIfEmpty<{ [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }>
-  : never;
-type $ObjectIfEmpty<Keys> = [keyof Keys] extends [never] ? object : Keys;
-type $OutputWithRest<Known, Rest> = [Rest] extends [never]
-  ? Known
-  : Known extends unknown
-    ? { [Key in keyof Known]: Known[Key] | Rest } & {
-        [key: string]: Rest | Known[keyof Known];
-      }
+declare namespace $prelude {
+  type OutputWithParts<Declared, Parts> = Expanded<
+    OutputWithRest<Declared & AllKnown<Parts>, AllOutputRest<Parts>>
+  >;
+  type InputWithParts<Declared, Parts> = Expanded<
+    InputWithRest<Declared & AllKnown<Parts>, AllInputRest<Parts>>
+  >;
+  type Expanded<T> = T extends unknown ? { [Key in keyof T]: T[Key] } : never;
+  type Flattened<Part> = Part extends null
+    ? object
+    : Part extends string
+      ? UnitVariant<Part>
+      : Part extends boolean | number | unknown[]
+        ? never
+        : Part;
+  type UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
+  type AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
+    ? Known<Flattened<Part>> & AllKnown<Tail>
+    : unknown;
+  type Known<Part> = Part extends unknown
+    ? ObjectIfEmpty<{ [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }>
     : never;
-type $AllOutputRest<Parts> = Parts extends [infer Part, ...infer Tail]
-  ? $OutputRest<$Flattened<Part>> | $AllOutputRest<Tail>
-  : never;
-type $OutputRest<Part> = Part extends unknown
-  ? string extends keyof Part
-    ? Part[string]
-    : never
-  : never;
-type $InputWithRest<Known, Rest> = unknown extends Rest
-  ? Known
-  : Known extends {
-        [key: string]: Rest;
-      }
-    ? Known & {
-        [key: string]: Rest;
-      }
-    : Known;
-type $AllInputRest<Parts> = Parts extends [infer Part, ...infer Tail]
-  ? $InputRest<$Flattened<Part>> & $AllInputRest<Tail>
-  : unknown;
-type $InputRest<Part> = [$OutputRest<Part>] extends [never] ? unknown : $OutputRest<Part>;
+  type ObjectIfEmpty<Keys> = [keyof Keys] extends [never] ? object : Keys;
+  type OutputWithRest<Known, Rest> = [Rest] extends [never]
+    ? Known
+    : Known extends unknown
+      ? { [Key in keyof Known]: Known[Key] | Rest } & {
+          [key: string]: Rest | Known[keyof Known];
+        }
+      : never;
+  type AllOutputRest<Parts> = Parts extends [infer Part, ...infer Tail]
+    ? OutputRest<Flattened<Part>> | AllOutputRest<Tail>
+    : never;
+  type OutputRest<Part> = Part extends unknown
+    ? string extends keyof Part
+      ? Part[string]
+      : never
+    : never;
+  type InputWithRest<Known, Rest> = unknown extends Rest
+    ? Known
+    : Known extends {
+          [key: string]: Rest;
+        }
+      ? Known & {
+          [key: string]: Rest;
+        }
+      : Known;
+  type AllInputRest<Parts> = Parts extends [infer Part, ...infer Tail]
+    ? InputRest<Flattened<Part>> & AllInputRest<Tail>
+    : unknown;
+  type InputRest<Part> = [OutputRest<Part>] extends [never] ? unknown : OutputRest<Part>;
+}
 declare namespace generate.game {
   /** Ticks since the mine opened. */
   export type Age = number;
@@ -87,7 +89,7 @@ declare namespace generate.game {
     export type Input = null;
   }
   /** A cart of ore, by kind. */
-  export type Cart = $OutputWithParts<
+  export type Cart = $prelude.OutputWithParts<
     {
       /** What pulls it. */
       pulled_by: string;
@@ -100,7 +102,7 @@ declare namespace generate.game {
   >;
   export namespace Cart {
     /** A cart of ore, by kind. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         /** What pulls it. */
         pulled_by: string;
@@ -113,7 +115,7 @@ declare namespace generate.game {
     >;
   }
   /** A claim on a vein. */
-  export type Claim = $OutputWithParts<
+  export type Claim = $prelude.OutputWithParts<
     {
       owner: string;
     },
@@ -128,7 +130,7 @@ declare namespace generate.game {
   >;
   export namespace Claim {
     /** A claim on a vein. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         owner: string;
       },
@@ -156,13 +158,13 @@ declare namespace generate.game {
   }
   /** Something that happened at the mine. */
   export type Event =
-    | $OutputWithParts<
+    | $prelude.OutputWithParts<
         {
           kind: "Bought";
         },
         [$.generate.game.shop.Generator]
       >
-    | $OutputWithParts<
+    | $prelude.OutputWithParts<
         {
           kind: "Sold";
         },
@@ -172,19 +174,19 @@ declare namespace generate.game {
           },
         ]
       >
-    | $OutputWithParts<
+    | $prelude.OutputWithParts<
         {
           kind: "Calmed";
         },
         [$.generate.game.Calm]
       >
-    | $OutputWithParts<
+    | $prelude.OutputWithParts<
         {
           kind: "Changed";
         },
         [$.generate.game.Weather]
       >
-    | $OutputWithParts<
+    | $prelude.OutputWithParts<
         {
           kind: "Surveyed";
         },
@@ -193,13 +195,13 @@ declare namespace generate.game {
   export namespace Event {
     /** Something that happened at the mine. */
     export type Input =
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Bought";
           },
           [$.generate.game.shop.Generator.Input]
         >
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Sold";
           },
@@ -209,37 +211,37 @@ declare namespace generate.game {
             },
           ]
         >
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Calmed";
           },
           [$.generate.game.Calm.Input]
         >
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Changed";
           },
           [$.generate.game.Weather.Input]
         >
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Boosted";
           },
           [$.generate.game.Boost.Input]
         >
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Faded";
           },
           [$.generate.game.Boost.Input]
         >
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Stored";
           },
           [$.generate.game.Boost.Input]
         >
-      | $InputWithParts<
+      | $prelude.InputWithParts<
           {
             kind: "Surveyed";
           },
@@ -247,7 +249,7 @@ declare namespace generate.game {
         >;
   }
   /** The next tick's forecast. */
-  export type Forecast = $OutputWithParts<
+  export type Forecast = $prelude.OutputWithParts<
     {
       tick: number;
     },
@@ -255,7 +257,7 @@ declare namespace generate.game {
   >;
   export namespace Forecast {
     /** The next tick's forecast. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         tick: number;
       },
@@ -273,7 +275,7 @@ declare namespace generate.game {
     export type Input = "drill" | "furnace";
   }
   /** A hold, and its ore by kind once it has some. */
-  export type Hold = $OutputWithParts<
+  export type Hold = $prelude.OutputWithParts<
     {
       owner: string;
     },
@@ -285,7 +287,7 @@ declare namespace generate.game {
   >;
   export namespace Hold {
     /** A hold, and its ore by kind once it has some. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         owner: string;
       },
@@ -312,7 +314,7 @@ declare namespace generate.game {
    *
    * Sent once per tick.
    */
-  export type Mine = $OutputWithParts<
+  export type Mine = $prelude.OutputWithParts<
     {
       /** Ore on hand, by kind. */
       ore: {
@@ -339,7 +341,7 @@ declare namespace generate.game {
     [$.generate.game.Boost | null, $.generate.game.Weather]
   >;
   /** The surveyor's notes, by vein. */
-  export type Notebook = $OutputWithParts<
+  export type Notebook = $prelude.OutputWithParts<
     {
       author: string;
     },
@@ -351,7 +353,7 @@ declare namespace generate.game {
   >;
   export namespace Notebook {
     /** The surveyor's notes, by vein. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         author: string;
       },
@@ -363,7 +365,7 @@ declare namespace generate.game {
     >;
   }
   /** A parcel, whatever it holds. */
-  export type Parcel<T> = $OutputWithParts<
+  export type Parcel<T> = $prelude.OutputWithParts<
     {
       weight: number;
     },
@@ -371,7 +373,7 @@ declare namespace generate.game {
   >;
   export namespace Parcel {
     /** A parcel, whatever it holds. */
-    export type Input<T> = $InputWithParts<
+    export type Input<T> = $prelude.InputWithParts<
       {
         weight: number;
       },
@@ -379,7 +381,7 @@ declare namespace generate.game {
     >;
   }
   /** Something on its way to the mine. */
-  export type Shipment<T> = $OutputWithParts<
+  export type Shipment<T> = $prelude.OutputWithParts<
     {
       /** Ticks until it arrives. */
       eta: number;
@@ -390,7 +392,7 @@ declare namespace generate.game {
   >;
   export namespace Shipment {
     /** Something on its way to the mine. */
-    export type Input<T> = $InputWithParts<
+    export type Input<T> = $prelude.InputWithParts<
       {
         /** Ticks until it arrives. */
         eta: number;
@@ -401,7 +403,7 @@ declare namespace generate.game {
     >;
   }
   /** A vein someone saw, and whatever they noted about it. */
-  export type Sighting = $OutputWithParts<
+  export type Sighting = $prelude.OutputWithParts<
     {
       ore: string;
     },
@@ -409,7 +411,7 @@ declare namespace generate.game {
   >;
   export namespace Sighting {
     /** A vein someone saw, and whatever they noted about it. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         ore: string;
       },
@@ -417,7 +419,7 @@ declare namespace generate.game {
     >;
   }
   /** Ore piled up under a boost, by kind. */
-  export type Stockpile = $OutputWithParts<
+  export type Stockpile = $prelude.OutputWithParts<
     object,
     [
       $.generate.game.Boost,
@@ -428,7 +430,7 @@ declare namespace generate.game {
   >;
   export namespace Stockpile {
     /** Ore piled up under a boost, by kind. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       object,
       [
         $.generate.game.Boost.Input,
@@ -443,7 +445,7 @@ declare namespace generate.game {
     [key: string]: number;
   };
   /** A train, and the wagon it pulls. */
-  export type Train = $OutputWithParts<
+  export type Train = $prelude.OutputWithParts<
     {
       engine: string;
     },
@@ -451,7 +453,7 @@ declare namespace generate.game {
   >;
   export namespace Train {
     /** A train, and the wagon it pulls. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         engine: string;
       },
@@ -484,7 +486,7 @@ declare namespace generate.game {
     };
   }
   /** A wagon of ore, by kind. */
-  export type Wagon = $OutputWithParts<
+  export type Wagon = $prelude.OutputWithParts<
     {
       load: number;
     },
@@ -496,7 +498,7 @@ declare namespace generate.game {
   >;
   export namespace Wagon {
     /** A wagon of ore, by kind. */
-    export type Input = $InputWithParts<
+    export type Input = $prelude.InputWithParts<
       {
         load: number;
       },

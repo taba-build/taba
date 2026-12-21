@@ -37,11 +37,14 @@ struct Origin {
 /// The member of an input's namespace that declares it, like `Foo.Input`.
 const INPUT: Ident = Ident("Input");
 
-/// The prelude alias for an input object with [parts](Rest::Parts).
-const INPUT_WITH_PARTS: Ident = Ident("$InputWithParts");
+/// The prelude's namespace, with a `$` so it can't clash with a crate's.
+const PRELUDE: Ident = Ident("$prelude");
 
-/// The prelude alias for an output object with [parts](Rest::Parts).
-const OUTPUT_WITH_PARTS: Ident = Ident("$OutputWithParts");
+/// The prelude's alias for an input with [parts](Rest::Parts).
+const INPUT_WITH_PARTS: Ident = Ident("InputWithParts");
+
+/// The prelude's alias for an output with [parts](Rest::Parts).
+const OUTPUT_WITH_PARTS: Ident = Ident("OutputWithParts");
 
 /// The namespace a file imports the declared types as, like `$.app.Foo`.
 const TYPES: Ident = Ident("$");
@@ -158,6 +161,8 @@ impl<'a> Printer<'a> {
     ) -> Program<'a> {
         let ts = self.ts;
         let prelude = ts.prelude(&self.prelude);
+        let prelude =
+            (!prelude.is_empty()).then(|| ts.declare_namespace(PRELUDE, &[], prelude).into());
         let exports = (!self.exports.is_empty()).then(|| ts.export_type(self.exports));
         let statements = imports.into_iter().chain(prelude).chain(body).chain(exports);
         ts.program(SourceType::d_ts(), self.comments, statements)
@@ -248,7 +253,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         }
     }
 
-    /// `{ ... }`, or `$OutputWithParts<{ ... }, [...]>` with [parts](Rest::Parts).
+    /// `{ ... }`, or `$prelude.OutputWithParts<{ ... }, [...]>` with [parts](Rest::Parts).
     fn object(&mut self, object: &Object) -> TSType<'a> {
         let ts = self.file.ts;
         let properties = object.properties.iter().map(|property| {
@@ -272,14 +277,14 @@ impl<'p, 'a> Declaring<'p, 'a> {
             Direction::Output => OUTPUT_WITH_PARTS,
         };
         self.file.prelude.insert(merge);
-        ts.reference(merge, [declared, parts])
+        ts.qualified(PRELUDE, [merge.0], [declared, parts])
     }
 
     fn union(&mut self, members: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
         let mut members = flat(members);
 
-        // so `A | $OutputWithParts<{ kind: "B" }, [never]>` prints as `A`
+        // so `A | $prelude.OutputWithParts<{ kind: "B" }, [never]>` prints as `A`
         members.retain(|member| !is_never(member));
 
         // so `Option<Option<T>>` prints as `T | null`
