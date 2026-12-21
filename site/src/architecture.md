@@ -49,7 +49,7 @@ or crate can't conflict with it.
 
 From your compiled Rust. Deriving `Output` or `Input` records the shape of a type's JSON, its docs
 and where it's defined. `taba-build` writes the TypeScript from those records. They're what let a
-hover show your docs, and go to definition take you back to your Rust.
+hover show your docs, and go-to-definition take you back to your Rust.
 
 ### Why should my formatter skip taba's TypeScript?
 
@@ -76,7 +76,7 @@ import { addTodo } from "./bindings/app";
 const { value: todo } = await addTodo({ title: "ship docs" });
 ```
 
-Go to definition on `addTodo` lands on `AddTodo` in your Rust.
+Go-to-definition on `addTodo` lands on `AddTodo` in your Rust.
 
 ### Why is a procedure a type?
 
