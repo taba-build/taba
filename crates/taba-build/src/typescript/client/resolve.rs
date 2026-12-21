@@ -171,7 +171,7 @@ pub(super) fn plan(
     // last, or removing a stale `Foo` takes the new `foo` with it on a case-insensitive disk
     for (path, contents) in files {
         match found.get(&path) {
-            Some(Found::Taba(disk)) if disk == contents.as_bytes() => {}
+            Some(Found::Taba(disk)) if *disk == contents => {}
             _ => changes.push(Change::Write(path, contents)),
         }
     }

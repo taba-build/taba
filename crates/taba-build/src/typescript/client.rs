@@ -128,8 +128,7 @@ impl TypeScript {
 
     /// Passes each file's path and text through `transform`, then writes what it returns.
     ///
-    /// Put your formatter here, so the declaration maps match the formatted code and a later
-    /// format pass has nothing to change.
+    /// Put your formatter here.
     pub fn transform(
         mut self,
         transform: impl FnMut(&Path, &str) -> io::Result<String> + 'static,
@@ -143,6 +142,8 @@ impl TypeScript {
     /// Each `index.d.ts` gets an `index.d.ts.map`, so an editor's go-to-definition lands on the
     /// Rust type.
     ///
+    /// A formatter can run on the files. taba keeps its layout until the Rust behind a file changes.
+    ///
     /// # Errors
     ///
     /// Every procedure and file taba won't write, before it writes any, or a file it can't write.
@@ -151,8 +152,8 @@ impl TypeScript {
         let mut refusals = BTreeSet::new();
         let allocator = Allocator::default();
         let files = self.files(Ts::new(&allocator), &mut refusals);
-        let files = self.finished(files, &root)?;
         let found = disk::walk(&self.dir)?;
+        let files = self.finished(files, &found, &root)?;
         let changes = resolve::plan(&found, files, &mut refusals);
         if !refusals.is_empty() {
             return Err(WriteError::refused(refusals));

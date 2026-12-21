@@ -13,7 +13,7 @@ pub(super) enum Found {
     Other,
 
     /// A file Taba wrote.
-    Taba(Vec<u8>),
+    Taba(String),
 }
 
 pub(super) enum Change {
@@ -68,9 +68,8 @@ pub(super) fn walk(dir: &Path) -> Result<BTreeMap<PathBuf, Found>, WriteError> {
                 let contents = read()?;
                 maps.push((path, contents));
             } else if kind.is_file() && (name == FILE_SCRIPT || name == FILE_DECLARATIONS) {
-                let contents = read()?;
-                let taba = contents.starts_with(MARKER.as_bytes());
-                found.insert(path, if taba { Found::Taba(contents) } else { Found::Other });
+                let text = String::from_utf8(read()?).ok().filter(|text| text.starts_with(MARKER));
+                found.insert(path, text.map_or(Found::Other, Found::Taba));
             } else {
                 found.insert(path, Found::Other);
             }
@@ -81,7 +80,8 @@ pub(super) fn walk(dir: &Path) -> Result<BTreeMap<PathBuf, Found>, WriteError> {
     for (path, contents) in maps {
         let declarations = path.with_file_name(FILE_DECLARATIONS);
         let taba = matches!(found.get(&declarations), Some(Found::Taba(_)));
-        found.insert(path, if taba { Found::Taba(contents) } else { Found::Other });
+        let text = String::from_utf8(contents).ok().filter(|_| taba);
+        found.insert(path, text.map_or(Found::Other, Found::Taba));
     }
 
     Ok(found)

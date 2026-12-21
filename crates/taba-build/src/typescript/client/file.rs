@@ -42,6 +42,15 @@ pub(super) enum File<'a> {
     Declarations { program: Program<'a>, origins: Origins },
 }
 
+impl File<'_> {
+    pub(super) fn source_type(&self) -> SourceType {
+        match self {
+            Self::Script(_) => SourceType::mjs(),
+            Self::Declarations { .. } => SourceType::d_ts(),
+        }
+    }
+}
+
 impl fmt::Display for File<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

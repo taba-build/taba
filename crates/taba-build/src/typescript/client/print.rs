@@ -8,23 +8,34 @@ use std::{
 };
 
 use sugar_path::SugarPath;
+use taba_rolldown::oxc::{
+    allocator::Allocator, codegen::Codegen, parser::Parser, span::SourceType,
+};
 
-use super::{FILE_DECLARATIONS, FILE_MAP, MARKER, TypeScript, WriteError, file::File, map};
+use super::{
+    FILE_DECLARATIONS, FILE_MAP, MARKER, TypeScript, WriteError, disk::Found, file::File, map,
+};
 
 impl TypeScript {
     /// The client's [files](Self::files) through `transform`, each `index.d.ts` with its map.
     pub(super) fn finished(
         &mut self,
         files: Vec<(PathBuf, File)>,
+        found: &BTreeMap<PathBuf, Found>,
         root: &Path,
     ) -> Result<BTreeMap<PathBuf, String>, WriteError> {
         let mut finished = BTreeMap::new();
         for (path, file) in files {
-            let mut text = format!("{MARKER}\n{file}");
-            if let Some(transform) = &mut self.transform {
-                text =
-                    transform(&path, &text).map_err(|error| WriteError::transform(&path, error))?;
-            }
+            let text = format!("{MARKER}\n{file}");
+            let text = match (found.get(&path), &mut self.transform) {
+                (Some(Found::Taba(disk)), _) if only_formatted(disk, &text, file.source_type()) => {
+                    disk.clone()
+                }
+                (_, Some(transform)) => {
+                    transform(&path, &text).map_err(|error| WriteError::transform(&path, error))?
+                }
+                (_, None) => text,
+            };
 
             if let File::Declarations { origins, .. } = file {
                 let mut dir = path::absolute(&path).map_err(WriteError::pathed(&path))?;
@@ -66,4 +77,12 @@ pub(super) fn workspace() -> Result<PathBuf, WriteError> {
 fn source(root: &Path, dir: &Path, file: &str) -> String {
     // `join` keeps a file that's already absolute, like one outside the workspace
     root.join(file).relative(dir).to_slash_lossy().into_owned()
+}
+
+/// Whether `disk` is `text` reformatted, since codegen prints both the same.
+fn only_formatted(disk: &str, text: &str, source_type: SourceType) -> bool {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, disk, source_type).parse();
+
+    parsed.diagnostics.is_empty() && Codegen::new().build(&parsed.program).code == text
 }
