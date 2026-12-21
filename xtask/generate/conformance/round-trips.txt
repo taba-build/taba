@@ -54,6 +54,20 @@ Notebook
   JSON        {"author":"ana","copper":"seen twice"}
   Rust        Ok(Notebook { author: "ana", notes: {"copper": String("seen twice")} })
 
+Sighting
+  Rust        Sighting { ore: "copper", notes: Object {"depth": Number(3)} }
+  JSON        {"ore":"copper","depth":3}
+  TypeScript  { ore: 'copper', depth: 3 }
+  JSON        {"ore":"copper","depth":3}
+  Rust        Ok(Sighting { ore: "copper", notes: Object {"depth": Number(3)} })
+
+Sighting
+  Rust        Sighting { ore: "copper", notes: Null }
+  JSON        {"ore":"copper"}
+  TypeScript  { ore: 'copper' }
+  JSON        {"ore":"copper"}
+  Rust        Ok(Sighting { ore: "copper", notes: Object {} })
+
 Forecast
   Rust        Forecast { tick: 1, calm: Calm, weather: Clear, boost: None }
   JSON        {"tick":1,"Clear":null}
@@ -95,6 +109,13 @@ Parcel
   TypeScript  { weight: 1, rate: 3 }
   JSON        {"weight":1,"rate":3}
   Rust        Ok(Parcel { weight: 1, contents: Some(Boost { rate: 3 }) })
+
+Parcel
+  Rust        Parcel { weight: 1, contents: Object {"from": String("ana")} }
+  JSON        {"weight":1,"from":"ana"}
+  TypeScript  { weight: 1, from: 'ana' }
+  JSON        {"weight":1,"from":"ana"}
+  Rust        Ok(Parcel { weight: 1, contents: Object {"from": String("ana")} })
 
 Event
   Rust        Bought(Generator { price: 40 })

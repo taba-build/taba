@@ -251,6 +251,15 @@ struct Notebook {
     notes: BTreeMap<String, serde_json::Value>,
 }
 
+/// A vein someone saw, and whatever they noted about it.
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
+struct Sighting {
+    ore: String,
+
+    #[serde(flatten)]
+    notes: serde_json::Value,
+}
+
 /// The next tick's forecast.
 #[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Forecast {
@@ -363,11 +372,13 @@ pub(crate) fn client() -> TypeScript {
         .both::<Stockpile>()
         .both::<Hold>()
         .both::<Notebook>()
+        .both::<Sighting>()
         .both::<Forecast>()
         .both::<Lull>()
         .both::<Parcel<Calm>>()
         .both::<Parcel<Weather>>()
         .both::<Parcel<Option<Boost>>>()
+        .both::<Parcel<serde_json::Value>>()
         .both::<Event>()
         .both::<Vein>()
         .both::<Trend>()
@@ -454,6 +465,12 @@ pub(crate) fn cases() -> Cases {
     cases.both(&[Notebook { author: "ana".to_owned(), notes }]);
     cases.input::<Notebook>(&[r#"{"author":"ana","copper":"seen","tin":[1]}"#, r#"{"author":5}"#]);
 
+    cases.both(&[
+        Sighting { ore: "copper".to_owned(), notes: json!({ "depth": 3 }) },
+        Sighting { ore: "copper".to_owned(), notes: json!(null) },
+    ]);
+    cases.input::<Sighting>(&[r#"{"ore":"tin","depth":3,"wet":true}"#, r#"{"ore":5,"depth":3}"#]);
+
     let storm = Weather::Storm { strength: 2 };
     cases.both(&[
         Forecast { tick: 1, calm: Calm, weather: Weather::Clear, boost: None },
@@ -471,9 +488,11 @@ pub(crate) fn cases() -> Cases {
         Parcel { weight: 1, contents: None::<Boost> },
         Parcel { weight: 1, contents: Some(Boost { rate: 3 }) },
     ]);
+    cases.both(&[Parcel { weight: 1, contents: json!({ "from": "ana" }) }]);
     cases.input::<Parcel<Calm>>(&[r#"{"weight":1}"#]);
     cases.input::<Parcel<Weather>>(&[r#"{"weight":1,"Clear":null}"#]);
     cases.input::<Parcel<Option<Boost>>>(&[r#"{"weight":1}"#]);
+    cases.input::<Parcel<serde_json::Value>>(&[r#"{"weight":1,"from":"ana"}"#]);
 
     cases.both(&[
         Event::Bought(shop::Generator { price: 40 }),

@@ -24,7 +24,10 @@ type $Flattened<Part> = Part extends null
   ? object
   : Part extends string
     ? $UnitVariant<Part>
-    : Part;
+    : // serde refuses to flatten a boolean, number, or array
+      Part extends boolean | number | unknown[]
+      ? never
+      : Part;
 
 /** The key a unit variant `"A"` adds, `{ A: null }`. serde can't flatten a plain string. */
 type $UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
@@ -40,8 +43,11 @@ type $AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
  * Keep `Part extends unknown` so errors print the keys rather than `$Known<...>`.
  */
 type $Known<Part> = Part extends unknown
-  ? { [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }
+  ? $ObjectIfEmpty<{ [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }>
   : never;
+
+/** Makes every empty `Keys` the same type, so an LSP hover doesn't list one object twice. */
+type $ObjectIfEmpty<Keys> = [keyof Keys] extends [never] ? object : Keys;
 
 /**
  * The known keys, with every map's entries beside them.
@@ -83,9 +89,5 @@ type $AllInputRest<Parts> = Parts extends [infer Part, ...infer Tail]
   ? $InputRest<$Flattened<Part>> & $AllInputRest<Tail>
   : unknown;
 
-/** What a part accepts for the keys left over, anything unless it's a map. */
-type $InputRest<Part> = Part extends unknown
-  ? string extends keyof Part
-    ? Part[string]
-    : unknown
-  : never;
+/** What a part accepts for the keys left over, anything unless it can be a map. */
+type $InputRest<Part> = [$OutputRest<Part>] extends [never] ? unknown : $OutputRest<Part>;

@@ -13,14 +13,17 @@ type $Flattened<Part> = Part extends null
   ? object
   : Part extends string
     ? $UnitVariant<Part>
-    : Part;
+    : Part extends boolean | number | unknown[]
+      ? never
+      : Part;
 type $UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
 type $AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
   ? $Known<$Flattened<Part>> & $AllKnown<Tail>
   : unknown;
 type $Known<Part> = Part extends unknown
-  ? { [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }
+  ? $ObjectIfEmpty<{ [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }>
   : never;
+type $ObjectIfEmpty<Keys> = [keyof Keys] extends [never] ? object : Keys;
 type $OutputWithRest<Known, Rest> = [Rest] extends [never]
   ? Known
   : Known extends unknown
@@ -48,11 +51,7 @@ type $InputWithRest<Known, Rest> = unknown extends Rest
 type $AllInputRest<Parts> = Parts extends [infer Part, ...infer Tail]
   ? $InputRest<$Flattened<Part>> & $AllInputRest<Tail>
   : unknown;
-type $InputRest<Part> = Part extends unknown
-  ? string extends keyof Part
-    ? Part[string]
-    : unknown
-  : never;
+type $InputRest<Part> = [$OutputRest<Part>] extends [never] ? unknown : $OutputRest<Part>;
 declare namespace generate.game {
   /** Ticks since the mine opened. */
   export type Age = number;
@@ -399,6 +398,22 @@ declare namespace generate.game {
         next?: $.generate.game.Shipment.Input<T> | null;
       },
       [T]
+    >;
+  }
+  /** A vein someone saw, and whatever they noted about it. */
+  export type Sighting = $OutputWithParts<
+    {
+      ore: string;
+    },
+    [$.serde_json.value.Value]
+  >;
+  export namespace Sighting {
+    /** A vein someone saw, and whatever they noted about it. */
+    export type Input = $InputWithParts<
+      {
+        ore: string;
+      },
+      [$.serde_json.value.Value.Input]
     >;
   }
   /** Ore piled up under a boost, by kind. */

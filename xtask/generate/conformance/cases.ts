@@ -105,6 +105,16 @@ void ([
   { author: 5 },
 ] satisfies $.generate.game.Notebook.Input[]);
 
+// `Sighting` as JSON.parse reads it from serde_json
+void ([{ ore: "copper", depth: 3 }, { ore: "copper" }] satisfies $.generate.game.Sighting[]);
+
+// `Sighting` as serde_json reads it
+void ([
+  { ore: "tin", depth: 3, wet: true },
+  // @ts-expect-error serde_json: invalid type: integer `5`, expected a string at line 1 column 8
+  { ore: 5, depth: 3 },
+] satisfies $.generate.game.Sighting.Input[]);
+
 // `Forecast` as JSON.parse reads it from serde_json
 void ([
   { tick: 1, Clear: null },
@@ -131,6 +141,9 @@ void ([
   { weight: 1, rate: 3 },
 ] satisfies $.generate.game.Parcel<$.generate.game.Boost | null>[]);
 
+// `Parcel` as JSON.parse reads it from serde_json
+void ([{ weight: 1, from: "ana" }] satisfies $.generate.game.Parcel<$.serde_json.value.Value>[]);
+
 // `Parcel` as serde_json reads it
 void ([{ weight: 1 }] satisfies $.generate.game.Parcel.Input<$.generate.game.Calm.Input>[]);
 
@@ -141,6 +154,11 @@ void ([
 
 // `Parcel` as serde_json reads it
 void ([{ weight: 1 }] satisfies $.generate.game.Parcel.Input<$.generate.game.Boost.Input | null>[]);
+
+// `Parcel` as serde_json reads it
+void ([
+  { weight: 1, from: "ana" },
+] satisfies $.generate.game.Parcel.Input<$.serde_json.value.Value.Input>[]);
 
 // `Event` as JSON.parse reads it from serde_json
 void ([
