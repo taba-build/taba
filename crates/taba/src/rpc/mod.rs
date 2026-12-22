@@ -2,7 +2,7 @@
 
 mod error;
 mod router;
-mod sessions;
+mod session;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -10,11 +10,11 @@ mod wire;
 pub use self::{
     error::Error,
     router::{BuildError, Builder, Handler, Replies, Router, State},
-    sessions::{SessionId, Sessions},
-    wire::Frame,
+    session::Session,
+    wire::{Frame, Messages},
 };
 
 #[doc(hidden)]
 pub mod __private {
-    pub use super::wire::{Answer, Batch, Message, Rejection, SafeInteger};
+    pub use super::wire::{Answer, Message, Rejection, SafeInteger};
 }

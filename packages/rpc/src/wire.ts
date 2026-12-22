@@ -45,14 +45,14 @@ export function overTransport(transport: Transport): Session {
   async function flush() {
     const session = await connected;
     // one send at a time keeps the messages in order
-    while (mailbox.length > 0) await session.send(encode(session.id, mailbox.splice(0)));
+    while (mailbox.length > 0) await session.send(encode(mailbox.splice(0)));
     flushing = false;
   }
 
   /** Skips and rejects any request `JSON.stringify` throws on. */
-  function encode(id: taba.rpc.sessions.SessionId, batch: Message[]): Uint8Array<ArrayBuffer> {
+  function encode(batch: Message[]): Uint8Array<ArrayBuffer> {
     try {
-      return body([id, batch]);
+      return body(batch);
     } catch {
       const good = batch.filter((message) => {
         try {
@@ -73,7 +73,7 @@ export function overTransport(transport: Transport): Session {
           return false;
         }
       });
-      return body([id, good]);
+      return body(good);
     }
   }
 
@@ -92,10 +92,9 @@ export function overTransport(transport: Transport): Session {
   /** Hands each frame to its waiter until a poll rejects. */
   async function polls() {
     const session = await connected;
-    const poll = body(session.id);
 
     for (;;) {
-      const frame = await session.poll(poll);
+      const frame = await session.poll();
       switch (frame.kind) {
         case "Call": {
           const [id, answer] = frame.value;
@@ -153,10 +152,8 @@ export function overTransport(transport: Transport): Session {
   };
 }
 
-function body(
-  value: taba.rpc.wire.Batch.Input | taba.rpc.sessions.SessionId.Input,
-): Uint8Array<ArrayBuffer> {
-  return encoder.encode(JSON.stringify(value));
+function body(batch: Message[]): Uint8Array<ArrayBuffer> {
+  return encoder.encode(JSON.stringify(batch));
 }
 
 function idOf(message: Message): number {

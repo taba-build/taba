@@ -9,23 +9,18 @@ use alloc::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::value::RawValue;
 
-use super::SessionId;
+use super::Error;
 use crate::{Input, Output, typescript::Shape};
 
 /// A [Safe JavaScript Number](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isSafeInteger#description) <code>2<sup>53</sup> – 1</code>.
 ///
 /// Never above <code>[Number.MAX_SAFE_INTEGER](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) 2<sup>53</sup> – 1</code>.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SafeInteger(u64);
 
 impl SafeInteger {
     /// <code>[Number.MAX_SAFE_INTEGER](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) 2<sup>53</sup> – 1</code>.
     const MAX: u64 = (1 << 53) - 1;
-
-    /// The next integer, or this one again at the max.
-    pub(crate) fn saturating_next(self) -> Self {
-        Self((self.0 + 1).min(Self::MAX))
-    }
 }
 
 impl Serialize for SafeInteger {
@@ -70,9 +65,20 @@ pub enum Message {
     Cancel(SafeInteger),
 }
 
-/// A session's [`Message`]s, in the order TypeScript sent them.
-#[derive(Debug, Deserialize, Input)]
-pub struct Batch(pub(crate) SessionId, pub(crate) Vec<Message>);
+/// A send's messages, in the order TypeScript sent them.
+#[derive(Debug)]
+pub struct Messages(pub(crate) Vec<Message>);
+
+impl Messages {
+    /// Reads a send's body.
+    ///
+    /// # Errors
+    ///
+    /// `body` is malformed.
+    pub fn parse(body: &[u8]) -> Result<Self, Error> {
+        serde_json::from_slice(body).map(Self).map_err(Error::malformed)
+    }
+}
 
 /// What a poll returns.
 #[derive(Debug, Serialize, Output)]
@@ -136,7 +142,7 @@ mod tests {
 
     use serde_json::value::RawValue;
 
-    use super::{Answer, Frame, Message, Rejection, SafeInteger};
+    use super::{Answer, Frame, Message, Messages, Rejection, SafeInteger};
 
     /// [`Number.MAX_SAFE_INTEGER`]'s example.
     ///
@@ -152,7 +158,6 @@ mod tests {
 
         let max: SafeInteger = serde_json::from_str("9007199254740991").unwrap();
         insta::assert_snapshot!(serde_json::to_string(&max).unwrap(), @"9007199254740991");
-        insta::assert_snapshot!(serde_json::to_string(&max.saturating_next()).unwrap(), @"9007199254740991");
 
         let error = serde_json::from_str::<SafeInteger>("9007199254740992").unwrap_err();
         insta::assert_snapshot!(error, @"9007199254740992 > `Number.MAX_SAFE_INTEGER`");
@@ -235,5 +240,11 @@ mod tests {
         {"kind":"Call","value":[5,{"kind":"Reject","value":{"kind":"Unencodable","value":"key must be a string"}}]}
         {"kind":"Call","value":[6,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}]}
         "#);
+    }
+
+    #[test]
+    fn a_malformed_body_says_why() {
+        let error = Messages::parse(br#"{"batch":[]}"#).unwrap_err();
+        insta::assert_snapshot!(error, @"can't read what was sent: invalid type: map, expected a sequence at line 1 column 0");
     }
 }

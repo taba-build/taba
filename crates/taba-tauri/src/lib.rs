@@ -1,13 +1,19 @@
 //! Taba's Tauri transport
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-use std::{borrow::Cow, fmt, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    fmt,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 use serde_core::Deserialize as _;
-use taba::rpc::{Router, Sessions};
+use taba::rpc::{Frame, Messages, Router, Session};
 use tauri::{
-    App, Builder, Context, Runtime, WindowEvent, async_runtime,
-    ipc::{Invoke, InvokeBody, InvokeError},
+    App, Builder, Context, Runtime, WindowEvent,
+    async_runtime::{self, TokioHandle},
+    ipc::{Invoke, InvokeBody, InvokeError, InvokeMessage},
 };
 
 /// A [`tauri::Builder`] answering Taba, wrapped to protect the invoke handler.
@@ -92,33 +98,111 @@ impl<R: Runtime> BuilderExt<R> for Builder<R> {
     }
 }
 
-/// Answers Taba commands from `sessions`, using webview labels for the session address.
+/// Answers Taba commands from `sessions`.
 fn handler<R: Runtime, F>(sessions: Arc<Sessions>, fallback: F) -> impl Fn(Invoke<R>) -> bool
 where
     F: Fn(Invoke<R>) -> bool,
 {
     move |invoke| {
-        let label = invoke.message.webview_ref().label();
-        match invoke.message.command() {
+        let message = &invoke.message;
+        match message.command() {
             "taba::connect" => {
-                // a reload keeps the label
-                sessions.end(label);
-                invoke.resolver.resolve(sessions.connect(label));
+                invoke.resolver.resolve(sessions.connect(message.webview_ref().label()));
             }
             "taba::send" => {
-                let sent = bytes(invoke.message.payload())
-                    .and_then(|body| sessions.send(label, &body).map_err(InvokeError::from_error));
+                let sent = bytes(message.payload())
+                    .and_then(|body| Messages::parse(&body).map_err(InvokeError::from_error))
+                    .and_then(|messages| sessions.send(message, messages));
                 invoke.resolver.respond(sent);
             }
-            "taba::poll" => {
-                let poll = bytes(invoke.message.payload()).map(|body| sessions.poll(label, &body));
-                let frame = async move { poll?.await.map_err(InvokeError::from_error) };
-                invoke.resolver.respond_async(frame);
-            }
+            "taba::poll" => invoke.resolver.respond_async(sessions.poll(message)),
             _ => return fallback(invoke),
         }
         true
     }
+}
+
+/// Each webview's session.
+///
+/// Labels get reused when a page reloads or a closed window opens again. Every connect starts a
+/// new session with its own id. A late command from the old page still has the old id, and is
+/// refused. This is not a security mechanism.
+struct Sessions {
+    inner: Mutex<Inner>,
+    router: Arc<Router>,
+    runtime: TokioHandle,
+}
+
+impl Sessions {
+    fn new(router: Router, runtime: TokioHandle) -> Self {
+        Self { inner: Mutex::default(), router: Arc::new(router), runtime }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().expect("handlers run in their own tasks")
+    }
+
+    fn connect(&self, label: &str) -> String {
+        let session = Session::new(Arc::clone(&self.router), self.runtime.clone());
+        self.lock().connect(label, session)
+    }
+
+    fn send<R: Runtime>(
+        &self,
+        message: &InvokeMessage<R>,
+        messages: Messages,
+    ) -> Result<(), InvokeError> {
+        self.lock().get(message)?.send(messages);
+        Ok(())
+    }
+
+    fn poll<R: Runtime>(
+        &self,
+        message: &InvokeMessage<R>,
+    ) -> impl Future<Output = Result<Frame, InvokeError>> + Send + use<R> {
+        let poll = self.lock().get(message).map(|session| session.poll());
+        async move { poll?.await.ok_or_else(ended) }
+    }
+
+    fn end(&self, label: &str) {
+        self.lock().by_label.remove(label);
+    }
+}
+
+struct Connection {
+    id: String,
+    session: Session,
+}
+
+#[derive(Default)]
+struct Inner {
+    by_label: BTreeMap<String, Connection>,
+
+    /// The id the next connect gets.
+    next: u64,
+}
+
+impl Inner {
+    fn connect(&mut self, label: &str, session: Session) -> String {
+        let id = self.next.to_string();
+        self.next += 1;
+        self.by_label.insert(label.to_owned(), Connection { id: id.clone(), session });
+        id
+    }
+
+    /// The session `message` is for, unless it has ended.
+    fn get<R: Runtime>(&mut self, message: &InvokeMessage<R>) -> Result<&mut Session, InvokeError> {
+        let header = message.headers().get("Taba-Session");
+        let header = header.ok_or_else(|| InvokeError::from("no `Taba-Session` header"))?;
+        match self.by_label.get_mut(message.webview_ref().label()) {
+            Some(Connection { id, session }) if header == id.as_str() => Ok(session),
+            _ => Err(ended()),
+        }
+    }
+}
+
+fn ended() -> InvokeError {
+    InvokeError::from("this session has ended")
 }
 
 /// A `Uint8Array` body's bytes.
@@ -135,8 +219,7 @@ fn bytes(body: &InvokeBody) -> Result<Cow<'_, [u8]>, InvokeError> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
-    use taba::rpc::{Router, SessionId};
+    use taba::rpc::Router;
     use tauri::{
         App, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
         http::HeaderMap,
@@ -168,14 +251,14 @@ mod tests {
 
     impl Webview {
         /// Invokes `command` from the webview's URL, which Tauri treats as local.
-        fn invoke(&self, command: &str, body: InvokeBody) -> String {
+        fn invoke(&self, command: &str, headers: HeaderMap, body: InvokeBody) -> String {
             let request = InvokeRequest {
                 cmd: command.to_owned(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
                 url: self.0.url().unwrap(),
                 body,
-                headers: HeaderMap::new(),
+                headers,
                 invoke_key: INVOKE_KEY.to_owned(),
             };
             match get_ipc_response(&self.0, request) {
@@ -185,15 +268,21 @@ mod tests {
             }
         }
 
-        fn connect(&self) -> SessionId {
-            serde_json::from_str(&self.invoke("taba::connect", InvokeBody::default())).unwrap()
+        fn connect(&self) -> String {
+            let id = self.invoke("taba::connect", HeaderMap::new(), InvokeBody::default());
+            serde_json::from_str(&id).unwrap()
         }
 
-        /// Sends `batch` as `id`'s session, as raw bytes.
-        fn send(&self, id: SessionId, batch: Value) -> String {
-            let body = serde_json::to_vec(&json!([id, batch])).unwrap();
-            self.invoke("taba::send", InvokeBody::Raw(body))
+        /// Sends `body` as `id`'s session.
+        fn send(&self, id: &str, body: InvokeBody) -> String {
+            let mut headers = HeaderMap::new();
+            headers.insert("Taba-Session", id.parse().unwrap());
+            self.invoke("taba::send", headers, body)
         }
+    }
+
+    fn no_messages() -> InvokeBody {
+        InvokeBody::Raw(b"[]".to_vec())
     }
 
     fn router() -> Router {
@@ -206,7 +295,7 @@ mod tests {
         let main = mock.webview("main");
         let first = main.connect();
         let second = main.connect();
-        let sends = [first, second].map(|id| main.send(id, json!([])));
+        let sends = [first, second].map(|id| main.send(&id, no_messages()));
         insta::assert_snapshot!(sends.join("\n"), @r#"
         rejected: "this session has ended"
         null
@@ -220,7 +309,7 @@ mod tests {
         let second = mock.webview("second");
         let id = main.connect();
         second.connect();
-        let sends = [main.send(id, json!([])), second.send(id, json!([]))];
+        let sends = [main.send(&id, no_messages()), second.send(&id, no_messages())];
         insta::assert_snapshot!(sends.join("\n"), @r#"
         null
         rejected: "this session has ended"
@@ -232,8 +321,7 @@ mod tests {
         let mock = Mock::new(mock_builder().taba(router()));
         let main = mock.webview("main");
         let id = main.connect();
-        let numbers = Value::from(serde_json::to_vec(&json!([id, []])).unwrap());
-        insta::assert_snapshot!(main.invoke("taba::send", InvokeBody::Json(numbers)), @"null");
+        insta::assert_snapshot!(main.send(&id, InvokeBody::Json(b"[]".as_slice().into())), @"null");
     }
 
     #[test]
@@ -248,12 +336,12 @@ mod tests {
         let mock = Mock::new(mock_builder().taba_with_fallback(router(), greet));
         let main = mock.webview("main");
         let answers = [
-            main.invoke("greet", InvokeBody::default()),
-            main.invoke("taba::connect", InvokeBody::default()),
+            main.invoke("greet", HeaderMap::new(), InvokeBody::default()),
+            main.invoke("taba::connect", HeaderMap::new(), InvokeBody::default()),
         ];
         insta::assert_snapshot!(answers.join("\n"), @r#"
         "hello"
-        0
+        "0"
         "#);
     }
 }

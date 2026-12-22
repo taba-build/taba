@@ -22,14 +22,6 @@ declare namespace serde_json.value {
         };
   }
 }
-declare namespace taba.rpc.sessions {
-  /** A session's id. */
-  export type SessionId = number;
-  export namespace SessionId {
-    /** A session's id. */
-    export type Input = number;
-  }
-}
 declare namespace taba.rpc.wire {
   /** What a frame answers its message with. */
   export type Answer =
@@ -45,10 +37,6 @@ declare namespace taba.rpc.wire {
         kind: "Reject";
         value: $.taba.rpc.wire.Rejection;
       };
-  export namespace Batch {
-    /** A session's [`Message`]s, in the order TypeScript sent them. */
-    export type Input = [$.taba.rpc.sessions.SessionId.Input, $.taba.rpc.wire.Message.Input[]];
-  }
   /** What a poll returns. */
   export type Frame =
     | {

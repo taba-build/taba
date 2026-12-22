@@ -5,10 +5,10 @@ import type { Transport } from "./index.js";
 /** taba-tauri's commands, over Tauri's `invoke`. */
 export const tauri: Transport = {
   async connect() {
+    const headers = { "Taba-Session": await invoke<string>("taba::connect") };
     return {
-      id: await invoke("taba::connect"),
-      send: (body) => invoke("taba::send", body),
-      poll: (body) => invoke("taba::poll", body),
+      send: (body) => invoke("taba::send", body, { headers }),
+      poll: () => invoke("taba::poll", {}, { headers }),
     };
   },
 };
