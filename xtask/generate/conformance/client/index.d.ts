@@ -3,13 +3,43 @@ import type * as $ from "./index.js";
 import { "private: not bound by semver, breaks every release. on purpose." as $private } from "@taba-build/rpc/__private/0.0.2";
 export default $private.default;
 declare namespace $prelude {
-  type OutputWithParts<Declared, Parts> = Expanded<
-    OutputWithRest<Declared & AllKnown<Parts>, AllOutputRest<Parts>>
+  type OutputWithParts<Declared, Parts extends unknown[]> = Expanded<
+    JoinedOutput<Declared & KeysExceptMaps<Parts>, MapValue<Flattened<Parts[number]>>>
   >;
-  type InputWithParts<Declared, Parts> = Expanded<
-    InputWithRest<Declared & AllKnown<Parts>, AllInputRest<Parts>>
+  type JoinedOutput<Named, Value> = [Value] extends [never]
+    ? Named
+    : Named extends unknown
+      ? { [Key in keyof Named]: Named[Key] | Value } & {
+          [key: string]: Value | Named[keyof Named];
+        }
+      : never;
+  type InputWithParts<Declared, Parts extends unknown[]> = Expanded<
+    JoinedInput<Declared & KeysExceptMaps<Parts>, ValueForEveryMap<Parts>>
   >;
-  type Expanded<T> = T extends unknown ? { [Key in keyof T]: T[Key] } : never;
+  type JoinedInput<Named, Value> = unknown extends Value
+    ? Named
+    : Named extends {
+          [key: string]: Value;
+        }
+      ? Named & {
+          [key: string]: Value;
+        }
+      : Named;
+  type KeysExceptMap<Part> = Part extends unknown
+    ? KeysOrObject<{ [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }>
+    : never;
+  type KeysExceptMaps<Parts> = Parts extends [infer Part, ...infer Tail]
+    ? KeysExceptMap<Flattened<Part>> & KeysExceptMaps<Tail>
+    : unknown;
+  type MapValue<Part> = Part extends unknown
+    ? string extends keyof Part
+      ? Part[string]
+      : never
+    : never;
+  type ValueForEveryMap<Parts> = Parts extends [infer Part, ...infer Tail]
+    ? ValueOrUnknown<MapValue<Flattened<Part>>> & ValueForEveryMap<Tail>
+    : unknown;
+  type ValueOrUnknown<Value> = [Value] extends [never] ? unknown : Value;
   type Flattened<Part> = Part extends null
     ? object
     : Part extends string
@@ -18,41 +48,8 @@ declare namespace $prelude {
         ? never
         : Part;
   type UnitVariant<Name extends string> = string extends Name ? never : Record<Name, null>;
-  type AllKnown<Parts> = Parts extends [infer Part, ...infer Tail]
-    ? Known<Flattened<Part>> & AllKnown<Tail>
-    : unknown;
-  type Known<Part> = Part extends unknown
-    ? ObjectIfEmpty<{ [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }>
-    : never;
-  type ObjectIfEmpty<Keys> = [keyof Keys] extends [never] ? object : Keys;
-  type OutputWithRest<Known, Rest> = [Rest] extends [never]
-    ? Known
-    : Known extends unknown
-      ? { [Key in keyof Known]: Known[Key] | Rest } & {
-          [key: string]: Rest | Known[keyof Known];
-        }
-      : never;
-  type AllOutputRest<Parts> = Parts extends [infer Part, ...infer Tail]
-    ? OutputRest<Flattened<Part>> | AllOutputRest<Tail>
-    : never;
-  type OutputRest<Part> = Part extends unknown
-    ? string extends keyof Part
-      ? Part[string]
-      : never
-    : never;
-  type InputWithRest<Known, Rest> = unknown extends Rest
-    ? Known
-    : Known extends {
-          [key: string]: Rest;
-        }
-      ? Known & {
-          [key: string]: Rest;
-        }
-      : Known;
-  type AllInputRest<Parts> = Parts extends [infer Part, ...infer Tail]
-    ? InputRest<Flattened<Part>> & AllInputRest<Tail>
-    : unknown;
-  type InputRest<Part> = [OutputRest<Part>] extends [never] ? unknown : OutputRest<Part>;
+  type Expanded<T> = T extends unknown ? { [Key in keyof T]: T[Key] } : never;
+  type KeysOrObject<Keys> = [keyof Keys] extends [never] ? object : Keys;
 }
 declare namespace generate.game {
   /** Ticks since the mine opened. */
