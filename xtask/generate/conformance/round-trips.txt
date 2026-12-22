@@ -47,6 +47,13 @@ Hold
   JSON        {"owner":"ana","copper":1}
   Rust        Ok(Hold { owner: "ana", ore: Some({"copper": 1}) })
 
+Inventory
+  Rust        Inventory { ore: {"copper": 3} }
+  JSON        {"copper":3}
+  TypeScript  { copper: 3 }
+  JSON        {"copper":3}
+  Rust        Ok(Inventory { ore: {"copper": 3} })
+
 Notebook
   Rust        Notebook { author: "ana", notes: {"copper": String("seen twice")} }
   JSON        {"author":"ana","copper":"seen twice"}

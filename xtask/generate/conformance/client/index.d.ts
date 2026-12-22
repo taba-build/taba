@@ -6,6 +6,9 @@ declare namespace $prelude {
   type OutputWithParts<Declared, Parts extends unknown[]> = Expanded<
     JoinedOutput<Declared & KeysExceptMaps<Parts>, MapValue<Flattened<Parts[number]>>>
   >;
+  type InputWithParts<Declared, Parts extends unknown[]> = Expanded<
+    JoinedInput<Declared & KeysExceptMaps<Parts>, ValueForEveryMap<Parts>>
+  >;
   type JoinedOutput<Named, Value> = [Value] extends [never]
     ? Named
     : Named extends unknown
@@ -13,18 +16,19 @@ declare namespace $prelude {
           [key: string]: Value | Named[keyof Named];
         }
       : never;
-  type InputWithParts<Declared, Parts extends unknown[]> = Expanded<
-    JoinedInput<Declared & KeysExceptMaps<Parts>, ValueForEveryMap<Parts>>
-  >;
   type JoinedInput<Named, Value> = unknown extends Value
     ? Named
-    : Named extends {
-          [key: string]: Value;
-        }
-      ? Named & {
-          [key: string]: Value;
-        }
-      : Named;
+    : Named extends unknown
+      ? Named[keyof Named] extends Value
+        ? Named & {
+            [key: string]: Value;
+          }
+        :
+            | Named
+            | (Named & {
+                [key: string]: Value;
+              })
+      : never;
   type KeysExceptMap<Part> = Part extends unknown
     ? KeysOrObject<{ [Key in keyof Part as string extends Key ? never : Key]: Part[Key] }>
     : never;
@@ -300,6 +304,26 @@ declare namespace generate.game {
     raw: number;
     kind: null;
   };
+  /** Ore counted, by kind. */
+  export type Inventory = $prelude.OutputWithParts<
+    object,
+    [
+      {
+        [key: string]: number;
+      },
+    ]
+  >;
+  export namespace Inventory {
+    /** Ore counted, by kind. */
+    export type Input = $prelude.InputWithParts<
+      object,
+      [
+        {
+          [key: string]: number;
+        },
+      ]
+    >;
+  }
   /** A pause between storms. */
   export type Lull = object;
   export namespace Lull {

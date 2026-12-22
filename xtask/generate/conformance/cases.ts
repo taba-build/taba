@@ -54,7 +54,9 @@ void ([{ pulled_by: "mule", copper: 3 }, { pulled_by: 7 }] satisfies $.generate.
 
 // `Cart` as serde_json reads it
 void ([
-  { pulled_by: "mule" },
+  { pulled_by: "mule", copper: 3 },
+  // @ts-expect-error serde_json: invalid type: integer `7`, expected a string at line 1 column 14
+  { pulled_by: 7 },
   // @ts-expect-error serde_json: invalid type: string "lots", expected u32 at line 1 column 36
   { pulled_by: "mule", copper: "lots" },
 ] satisfies $.generate.game.Cart.Input[]);
@@ -74,7 +76,7 @@ void ([{ engine: 5, load: 2 }] satisfies $.generate.game.Train[]);
 
 // `Train` as serde_json reads it
 void ([
-  { engine: "steam", load: 2 },
+  { engine: "steam", load: 2, copper: 3 },
   // @ts-expect-error serde_json: invalid type: string "x", expected u32 at line 1 column 40
   { engine: "steam", load: 2, copper: "x" },
 ] satisfies $.generate.game.Train.Input[]);
@@ -93,7 +95,17 @@ void ([
 void ([{ owner: "ana" }, { owner: "ana", copper: 1 }] satisfies $.generate.game.Hold[]);
 
 // `Hold` as serde_json reads it
-void ([{ owner: "ana" }] satisfies $.generate.game.Hold.Input[]);
+void ([{ owner: "ana" }, { owner: "ana", copper: 1 }] satisfies $.generate.game.Hold.Input[]);
+
+// `Inventory` as JSON.parse reads it from serde_json
+void ([{ copper: 3 }] satisfies $.generate.game.Inventory[]);
+
+// `Inventory` as serde_json reads it
+void ([
+  { copper: 3 },
+  // @ts-expect-error serde_json: invalid type: string "lots", expected u32 at line 1 column 17
+  { copper: "lots" },
+] satisfies $.generate.game.Inventory.Input[]);
 
 // `Notebook` as JSON.parse reads it from serde_json
 void ([{ author: "ana", copper: "seen twice" }] satisfies $.generate.game.Notebook[]);
@@ -175,7 +187,9 @@ void ([
   { kind: "Bought", price: 40 },
   // @ts-expect-error serde_json: missing field `price`
   { kind: "Bought" },
-  { kind: "Sold" },
+  { kind: "Sold", copper: 3 },
+  // @ts-expect-error serde_json: invalid type: string "lots", expected u32
+  { kind: "Sold", copper: "lots" },
   { kind: "Calmed" },
   { kind: "Changed", Clear: null },
   { kind: "Boosted", rate: 2 },

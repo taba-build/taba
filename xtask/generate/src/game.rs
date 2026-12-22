@@ -242,6 +242,13 @@ struct Hold {
     ore: Option<BTreeMap<String, u32>>,
 }
 
+/// Ore counted, by kind.
+#[derive(Debug, Serialize, Deserialize, Output, Input)]
+struct Inventory {
+    #[serde(flatten)]
+    ore: BTreeMap<String, u32>,
+}
+
 /// The surveyor's notes, by vein.
 #[derive(Debug, Serialize, Deserialize, Output, Input)]
 struct Notebook {
@@ -371,6 +378,7 @@ pub(crate) fn client() -> TypeScript {
         .both::<Train>()
         .both::<Stockpile>()
         .both::<Hold>()
+        .both::<Inventory>()
         .both::<Notebook>()
         .both::<Sighting>()
         .both::<Forecast>()
@@ -439,7 +447,11 @@ pub(crate) fn cases() -> Cases {
         Cart { pulled_by: "mule".to_owned(), ore: ore([("copper", 3)]) },
         Cart { pulled_by: "mule".to_owned(), ore: ore([("pulled_by", 7)]) },
     ]);
-    cases.input::<Cart>(&[r#"{"pulled_by":"mule"}"#, r#"{"pulled_by":"mule","copper":"lots"}"#]);
+    cases.input::<Cart>(&[
+        r#"{"pulled_by":"mule","copper":3}"#,
+        r#"{"pulled_by":7}"#,
+        r#"{"pulled_by":"mule","copper":"lots"}"#,
+    ]);
 
     let notes = BTreeMap::from([("copper".to_owned(), "rich".to_owned())]);
     cases.both(&[Claim { owner: "ana".to_owned(), dug: ore([("copper", 1)]), notes }]);
@@ -448,7 +460,7 @@ pub(crate) fn cases() -> Cases {
     let wagon = Wagon { load: 2, ore: ore([("engine", 5)]) };
     cases.both(&[Train { engine: "steam".to_owned(), wagon }]);
     cases.input::<Train>(&[
-        r#"{"engine":"steam","load":2}"#,
+        r#"{"engine":"steam","load":2,"copper":3}"#,
         r#"{"engine":"steam","load":2,"copper":"x"}"#,
     ]);
 
@@ -459,7 +471,10 @@ pub(crate) fn cases() -> Cases {
         Hold { owner: "ana".to_owned(), ore: None },
         Hold { owner: "ana".to_owned(), ore: Some(ore([("copper", 1)])) },
     ]);
-    cases.input::<Hold>(&[r#"{"owner":"ana"}"#]);
+    cases.input::<Hold>(&[r#"{"owner":"ana"}"#, r#"{"owner":"ana","copper":1}"#]);
+
+    cases.both(&[Inventory { ore: ore([("copper", 3)]) }]);
+    cases.input::<Inventory>(&[r#"{"copper":3}"#, r#"{"copper":"lots"}"#]);
 
     let notes = BTreeMap::from([("copper".to_owned(), json!("seen twice"))]);
     cases.both(&[Notebook { author: "ana".to_owned(), notes }]);
@@ -505,7 +520,8 @@ pub(crate) fn cases() -> Cases {
     cases.input::<Event>(&[
         r#"{"kind":"Bought","price":40}"#,
         r#"{"kind":"Bought"}"#,
-        r#"{"kind":"Sold"}"#,
+        r#"{"kind":"Sold","copper":3}"#,
+        r#"{"kind":"Sold","copper":"lots"}"#,
         r#"{"kind":"Calmed"}"#,
         r#"{"kind":"Changed","Clear":null}"#,
         r#"{"kind":"Boosted","rate":2}"#,

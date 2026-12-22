@@ -14,6 +14,11 @@ type OutputWithParts<Declared, Parts extends unknown[]> = Expanded<
   JoinedOutput<Declared & KeysExceptMaps<Parts>, MapValue<Flattened<Parts[number]>>>
 >;
 
+/** How TypeScript may send an object with flattened fields. */
+type InputWithParts<Declared, Parts extends unknown[]> = Expanded<
+  JoinedInput<Declared & KeysExceptMaps<Parts>, ValueForEveryMap<Parts>>
+>;
+
 /** Named keys and map keys share one object, so looking up either can find the other's value. */
 type JoinedOutput<Named, Value> = [Value] extends [never] // no maps
   ? Named
@@ -21,16 +26,14 @@ type JoinedOutput<Named, Value> = [Value] extends [never] // no maps
     ? { [Key in keyof Named]: Named[Key] | Value } & { [key: string]: Value | Named[keyof Named] }
     : never;
 
-/** How TypeScript may send an object with flattened fields. */
-type InputWithParts<Declared, Parts extends unknown[]> = Expanded<
-  JoinedInput<Declared & KeysExceptMaps<Parts>, ValueForEveryMap<Parts>>
->;
-
+/** TypeScript checks each key against either side of a union, which keeps the map's keys exact. */
 type JoinedInput<Named, Value> = unknown extends Value // no maps
   ? Named
-  : Named extends { [key: string]: Value }
-    ? Named & { [key: string]: Value }
-    : Named;
+  : Named extends unknown
+    ? Named[keyof Named] extends Value // the named keys fit the map
+      ? Named & { [key: string]: Value }
+      : Named | (Named & { [key: string]: Value })
+    : never;
 
 /** The named keys. A map has none. */
 type KeysExceptMap<Part> = Part extends unknown
