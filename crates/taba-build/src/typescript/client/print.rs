@@ -10,7 +10,7 @@ use serde::Deserialize;
 use sugar_path::SugarPath;
 use taba::__private::typescript::Location;
 
-use super::{FILE_DECLARATIONS, FILE_MAP, MARKER, TypeScript, WriteError, file::File, map};
+use super::{FILE_DECLARATIONS, FILE_MAP, HEADER, TypeScript, WriteError, file::File, map};
 
 impl TypeScript {
     /// The client's [files](Self::files) through `transform`, each `index.d.ts` with its map.
@@ -21,7 +21,7 @@ impl TypeScript {
     ) -> Result<Vec<(PathBuf, String)>, WriteError> {
         let mut finished = Vec::new();
         for (path, file) in files {
-            let mut text = format!("{MARKER}\n{file}");
+            let mut text = format!("{HEADER}\n{file}");
             if let Some(transform) = &mut self.transform {
                 text =
                     transform(&path, &text).map_err(|error| WriteError::transform(&path, error))?;
