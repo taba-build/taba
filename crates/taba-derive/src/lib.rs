@@ -802,7 +802,7 @@ impl<'a> Expander<'a> {
             Source::Through(json) => self.direction.shape(json),
             Source::Own(Data::Enum(variants)) => self.variants(variants),
             Source::Own(Data::Struct(Style::Struct, fields)) => {
-                self.struct_object(self.struct_tag(), fields)
+                object(self.struct_object(self.struct_tag(), fields))
             }
             Source::Own(Data::Struct(style, fields)) => self.fields(*style, fields),
         }
@@ -845,10 +845,10 @@ impl<'a> Expander<'a> {
             self.present(fields).partition(|field| field.attrs.flatten());
         let properties = tag.into_iter().chain(keyed.iter().map(|field| self.property(field)));
         if flattened.is_empty() {
-            return object(properties, self.rest());
+            return keys(properties, self.rest());
         }
         let shapes = flattened.iter().map(|field| self.flattened(field));
-        object(properties, quote!(_taba::Rest::Parts(&[#(#shapes),*])))
+        keys(properties, quote!(_taba::Rest::Parts(&[#(#shapes),*])))
     }
 
     /// The `Rest` of an object no field flattens into.
@@ -875,7 +875,7 @@ impl<'a> Expander<'a> {
 
     fn fields(&self, style: Style, fields: &[Field]) -> Tokens {
         match style {
-            Style::Struct => self.struct_object(None, fields),
+            Style::Struct => object(self.struct_object(None, fields)),
             Style::Tuple => self.tuple(fields),
             Style::Newtype => self.direction.shape(self.taba.json(&fields[0])),
             Style::Unit => quote!(_taba::Shape::Null),
@@ -927,10 +927,10 @@ impl<'a> Expander<'a> {
             TagType::None => union(present.map(|variant| self.untagged(variant))),
             TagType::External => union(present.map(|variant| self.externally_tagged(variant))),
             TagType::Internal { tag } => {
-                union(present.map(|variant| self.internally_tagged(tag, variant)))
+                tagged(tag, present.map(|variant| self.internally_tagged(variant)))
             }
             TagType::Adjacent { tag, content } => {
-                union(present.map(|variant| self.adjacently_tagged(tag, content, variant)))
+                tagged(tag, present.map(|variant| self.adjacently_tagged(content, variant)))
             }
         }
     }
@@ -945,34 +945,40 @@ impl<'a> Expander<'a> {
         if matches!(variant.style, Style::Unit) {
             return literal(&name);
         }
-        object([required(&name, variant.ident.span(), self.untagged(variant))], self.rest())
+        let value = required(&name, variant.ident.span(), self.untagged(variant));
+        object(keys([value], self.rest()))
     }
 
-    fn internally_tagged(&self, tag: &str, variant: &Variant) -> Tokens {
-        let name = self.direction.name(variant.attrs.name());
-        let tag = required(tag, variant.ident.span(), literal(&name));
-        match variant.style {
+    fn internally_tagged(&self, variant: &Variant) -> Tokens {
+        let object = match variant.style {
             // serde takes extra keys here, with `deny_unknown_fields` or without
-            Style::Unit => object([tag], quote!(_taba::Rest::Ignored)),
-            Style::Struct => self.struct_object(Some(tag), &variant.fields),
+            Style::Unit => keys([], quote!(_taba::Rest::Ignored)),
+            Style::Struct => self.struct_object(None, &variant.fields),
             Style::Newtype => {
                 let inner = self.direction.tagged(self.taba.json(&variant.fields[0]));
-                object([tag], quote!(_taba::Rest::Parts(&[#inner])))
+                keys([], quote!(_taba::Rest::Parts(&[#inner])))
             }
             Style::Tuple => {
                 unreachable!("serde_derive_internals refuses tuple variants under internal tagging")
             }
-        }
+        };
+
+        self.variant(variant, object)
     }
 
-    fn adjacently_tagged(&self, tag: &str, content: &str, variant: &Variant) -> Tokens {
+    fn adjacently_tagged(&self, content: &str, variant: &Variant) -> Tokens {
+        let value = match variant.style {
+            Style::Unit => None,
+            _ => Some(required(content, variant.ident.span(), self.untagged(variant))),
+        };
+
+        self.variant(variant, keys(value, self.rest()))
+    }
+
+    fn variant(&self, variant: &Variant, object: Tokens) -> Tokens {
         let name = self.direction.name(variant.attrs.name());
-        let tag = required(tag, variant.ident.span(), literal(&name));
-        if matches!(variant.style, Style::Unit) {
-            return object([tag], self.rest());
-        }
-        let value = required(content, variant.ident.span(), self.untagged(variant));
-        object([tag, value], self.rest())
+        let location = location(variant.ident.span());
+        quote!(_taba::Variant { name: #name, location: #location, object: #object })
     }
 }
 
@@ -1098,14 +1104,18 @@ fn location(span: Span) -> Tokens {
     quote_spanned!(span=> ::core::panic::Location::caller())
 }
 
-fn object(properties: impl IntoIterator<Item = Tokens>, rest: Tokens) -> Tokens {
+fn object(keys: Tokens) -> Tokens {
+    quote!(_taba::Shape::Object(&#keys))
+}
+
+fn keys(properties: impl IntoIterator<Item = Tokens>, rest: Tokens) -> Tokens {
     let properties = properties.into_iter();
-    quote! {
-        _taba::Shape::Object(&_taba::Object {
-            properties: &[#(#properties),*],
-            rest: #rest,
-        })
-    }
+    quote!(_taba::Object { properties: &[#(#properties),*], rest: #rest })
+}
+
+fn tagged(tag: &str, variants: impl IntoIterator<Item = Tokens>) -> Tokens {
+    let variants = variants.into_iter();
+    quote!(_taba::Shape::Tagged { tag: #tag, variants: &[#(#variants),*] })
 }
 
 fn union(shapes: impl IntoIterator<Item = Tokens>) -> Tokens {

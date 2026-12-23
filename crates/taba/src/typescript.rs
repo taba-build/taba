@@ -26,7 +26,7 @@ use core::{fmt::Debug, hash::Hash, marker::PhantomData, panic::Location};
 pub mod __private {
     pub use super::{
         Direction, HoldsLossyInteger, Input, Lossless, Named, Object, Optionality, Output,
-        Parameter, Placeholder, Property, Request, Rest, Shape,
+        Parameter, Placeholder, Property, Request, Rest, Shape, Variant,
     };
 }
 
@@ -69,6 +69,15 @@ pub enum Shape {
     /// Any one of these.
     Union(&'static [Shape]),
 
+    /// An enum with `#[serde(tag = "...")]`.
+    Tagged {
+        /// The tag's key, e.g. `kind` in `{ kind: "Added", title: "buy milk" }`.
+        tag: &'static str,
+
+        /// The enum's variants.
+        variants: &'static [Variant],
+    },
+
     /// One of its [`Named`]'s parameters, by position.
     Parameter(usize),
 
@@ -87,19 +96,17 @@ impl Shape {
             Shape::Tuple(shapes) | Shape::Union(shapes) | Shape::Reference(_, shapes) => {
                 any_lossy_integer(shapes)
             }
-            Shape::Object(object) => {
+            Shape::Object(object) => object.holds_lossy_integer(),
+            Shape::Tagged { variants, .. } => {
                 let mut index = 0;
-                while index < object.properties.len() {
-                    if object.properties[index].shape.holds_lossy_integer() {
+                while index < variants.len() {
+                    if variants[index].object.holds_lossy_integer() {
                         return true;
                     }
                     index += 1;
                 }
 
-                match object.rest {
-                    Rest::Parts(parts) => any_lossy_integer(parts),
-                    Rest::Ignored | Rest::Rejected => false,
-                }
+                false
             }
 
             // purposefully exhaustive
@@ -134,6 +141,36 @@ pub struct Object {
 
     /// Its other keys.
     pub rest: Rest,
+}
+
+impl Object {
+    const fn holds_lossy_integer(&self) -> bool {
+        let mut index = 0;
+        while index < self.properties.len() {
+            if self.properties[index].shape.holds_lossy_integer() {
+                return true;
+            }
+            index += 1;
+        }
+
+        match self.rest {
+            Rest::Parts(parts) => any_lossy_integer(parts),
+            Rest::Ignored | Rest::Rejected => false,
+        }
+    }
+}
+
+/// One variant of a [`Shape::Tagged`].
+#[derive(Debug)]
+pub struct Variant {
+    /// The tag's value, e.g. `Added` in `{ kind: "Added", title: "buy milk" }`.
+    pub name: &'static str,
+
+    /// The variant's name in the Rust source.
+    pub location: &'static Location<'static>,
+
+    /// The other keys, e.g. `title` in `{ kind: "Added", title: "buy milk" }`.
+    pub object: Object,
 }
 
 /// What [`serde`] does with an [`Object`]'s other keys.

@@ -9,10 +9,12 @@ use std::{
     panic::Location,
 };
 
-use taba::__private::typescript::{Direction, Named, Object, Rest, Shape};
+use taba::__private::typescript::{
+    Direction, Named, Object, Optionality, Property, Rest, Shape, Variant,
+};
 use taba_rolldown::oxc::{
     allocator::Allocator,
-    ast::ast::{Program, Statement, TSType},
+    ast::ast::{Program, Statement, TSSignature, TSType},
     span::{SPAN, SourceType},
 };
 
@@ -95,11 +97,10 @@ impl Declarations {
             }
             Shape::Array(item) | Shape::Record(item) => self.add(item),
             Shape::Tuple(items) | Shape::Union(items) => self.add_all(*items),
-            Shape::Object(object) => {
-                let shapes = object.properties.iter().map(|property| &property.shape);
-                self.add_all(shapes);
-                if let Rest::Parts(parts) = object.rest {
-                    self.add_all(parts);
+            Shape::Object(object) => self.add_object(object),
+            Shape::Tagged { variants, .. } => {
+                for variant in *variants {
+                    self.add_object(&variant.object);
                 }
             }
 
@@ -112,6 +113,13 @@ impl Declarations {
             | Shape::Never
             | Shape::Literal(_)
             | Shape::Parameter(_) => {}
+        }
+    }
+
+    fn add_object(&mut self, object: &Object) {
+        self.add_all(object.properties.iter().map(|property| &property.shape));
+        if let Rest::Parts(parts) = object.rest {
+            self.add_all(parts);
         }
     }
 
@@ -246,29 +254,28 @@ impl<'p, 'a> Declaring<'p, 'a> {
             Shape::Record(value) => {
                 ts.type_literal([ts.index_signature(Ident("key"), ts.string(), self.ty(value))])
             }
-            Shape::Object(object) => self.object(object),
+            Shape::Object(object) => {
+                let properties = self.properties(object.properties);
+                self.object(properties, &object.rest)
+            }
             Shape::Union(members) => self.union(members),
+            Shape::Tagged { tag, variants } => self.tagged(tag, variants),
             Shape::Parameter(index) => ts.reference(Ident(self.named.parameters[*index]), []),
             Shape::Reference(named, arguments) => self.reference(named(), arguments),
         }
     }
 
     /// `{ ... }`, or `$prelude.OutputWithParts<{ ... }, [...]>` with [parts](Rest::Parts).
-    fn object(&mut self, object: &Object) -> TSType<'a> {
+    fn object(&mut self, properties: Vec<TSSignature<'a>>, rest: &Rest) -> TSType<'a> {
         let ts = self.file.ts;
-        let properties = object.properties.iter().map(|property| {
-            let docs = self.file.comments.jsdoc(property.docs);
-            self.keys.push(property.location);
-            ts.property(docs, property.key, property.optionality, self.ty(&property.shape))
-        });
 
         // an empty type literal is `{}`, which takes any value but `null` and `undefined`
-        let declared = match object.properties.is_empty() {
+        let declared = match properties.is_empty() {
             true => ts.object(),
             false => ts.type_literal(properties),
         };
 
-        let Rest::Parts(parts) = object.rest else {
+        let Rest::Parts(parts) = rest else {
             return declared;
         };
         let parts = ts.tuple(parts.iter().map(|part| self.ty(part)));
@@ -280,17 +287,43 @@ impl<'p, 'a> Declaring<'p, 'a> {
         ts.qualified(PRELUDE, [merge.0], [declared, parts])
     }
 
+    fn properties(&mut self, properties: &[Property]) -> Vec<TSSignature<'a>> {
+        let ts = self.file.ts;
+        let signatures = properties.iter().map(|property| {
+            let docs = self.file.comments.jsdoc(property.docs);
+            self.keys.push(property.location);
+            ts.property(docs, property.key, property.optionality, self.ty(&property.shape))
+        });
+        signatures.collect()
+    }
+
     fn union(&mut self, members: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
         let mut members = flat(members);
 
-        // so `A | $prelude.OutputWithParts<{ kind: "B" }, [never]>` prints as `A`
+        // so `T | never` prints as `T`
         members.retain(|member| !is_never(member));
 
         // so `Option<Option<T>>` prints as `T | null`
         members.dedup_by(|a, b| matches!((a, b), (Shape::Null, Shape::Null)));
 
         ts.union(members.into_iter().map(|member| self.ty(member)))
+    }
+
+    /// `{ kind: "A", ... } | { kind: "B", ... }`
+    fn tagged(&mut self, tag: &str, variants: &[Variant]) -> TSType<'a> {
+        let ts = self.file.ts;
+
+        // so `A | $prelude.OutputWithParts<{ kind: "B" }, [never]>` prints as `A`
+        let variants = variants.iter().filter(|variant| !has_never_part(&variant.object));
+
+        ts.union(variants.map(|variant| {
+            self.keys.push(variant.location);
+            let name = ts.literal(variant.name);
+            let mut properties = vec![ts.property(SPAN, tag, Optionality::Required, name)];
+            properties.extend(self.properties(variant.object.properties));
+            self.object(properties, &variant.object.rest)
+        }))
     }
 
     /// `$.app.foo.Bar`, then `.Input` for an input, then its arguments.
@@ -316,14 +349,17 @@ fn flat(members: &[Shape]) -> Vec<&Shape> {
 }
 
 /// Whether `shape` is `never`, or an object with a `never` part.
-///
-/// An object's parts are intersected, so one `never` part makes the whole object `never`.
 fn is_never(shape: &Shape) -> bool {
     match shape {
         Shape::Never => true,
-        Shape::Object(Object { rest: Rest::Parts(parts), .. }) => parts.iter().any(is_never),
+        Shape::Object(object) => has_never_part(object),
         _ => false,
     }
+}
+
+/// Parts are intersected, so one `never` part makes the whole object `never`.
+fn has_never_part(object: &Object) -> bool {
+    matches!(object.rest, Rest::Parts(parts) if parts.iter().any(is_never))
 }
 
 /// Strip the raw identifier prefix.
