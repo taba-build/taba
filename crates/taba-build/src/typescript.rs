@@ -95,7 +95,9 @@ impl Declarations {
                 }
                 self.add_all(*arguments);
             }
-            Shape::Array(item) | Shape::Record(item) => self.add(item),
+            Shape::AllowPrecisionLoss(item) | Shape::Array(item) | Shape::Record(item) => {
+                self.add(item)
+            }
             Shape::Tuple(items) | Shape::Union(items) => self.add_all(*items),
             Shape::Object(object) => self.add_object(object),
             Shape::Tagged { variants, .. } => {
@@ -107,7 +109,7 @@ impl Declarations {
             // purposefully exhaustive
             Shape::Boolean
             | Shape::Number
-            | Shape::LossyInteger
+            | Shape::BigInt
             | Shape::String
             | Shape::Null
             | Shape::Never
@@ -244,7 +246,8 @@ impl<'p, 'a> Declaring<'p, 'a> {
         let ts = self.file.ts;
         match shape {
             Shape::Boolean => ts.boolean(),
-            Shape::Number | Shape::LossyInteger => ts.number(),
+            Shape::Number | Shape::BigInt => ts.number(),
+            Shape::AllowPrecisionLoss(shape) => self.ty(shape),
             Shape::String => ts.string(),
             Shape::Null => ts.null(),
             Shape::Never => ts.never(),
@@ -341,7 +344,9 @@ fn flat(members: &[Shape]) -> Vec<&Shape> {
     let mut shapes = vec![];
     for member in members {
         match member {
-            Shape::Union(inner) => shapes.extend(flat(inner)),
+            Shape::Union(inner) | Shape::AllowPrecisionLoss(Shape::Union(inner)) => {
+                shapes.extend(flat(inner))
+            }
             member => shapes.push(member),
         }
     }
@@ -353,6 +358,7 @@ fn is_never(shape: &Shape) -> bool {
     match shape {
         Shape::Never => true,
         Shape::Object(object) => has_never_part(object),
+        Shape::AllowPrecisionLoss(shape) => is_never(shape),
         _ => false,
     }
 }

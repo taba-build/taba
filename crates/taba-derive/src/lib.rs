@@ -141,11 +141,11 @@ impl ToTokens for Direction {
 
 impl Direction {
     fn shape(self, json: Json) -> Tokens {
-        self.item(json, quote!(__SHAPE), quote!(_taba::Shape))
+        json.apply_attrs(self.item(json, quote!(__SHAPE), quote!(_taba::Shape)))
     }
 
     fn tagged(self, json: Json) -> Tokens {
-        self.item(json, quote!(__TAGGED), quote!(_taba::Shape))
+        json.apply_attrs(self.item(json, quote!(__TAGGED), quote!(_taba::Shape)))
     }
 
     fn optionality(self, json: Json) -> Option<Tokens> {
@@ -159,14 +159,15 @@ impl Direction {
 
     fn item(self, json: Json, item: Tokens, ty: Tokens) -> Tokens {
         let path = self.trait_path();
-        match json {
-            Json::Type(described) => quote!(<#described as #path>::#item),
-            Json::With { with, ty: field } => quote! {{
+        let described = json.ty;
+        match json.remote {
+            None => quote!(<#described as #path>::#item),
+            Some(remote) => quote! {{
                 const fn of<T: #path>(_: ::core::marker::PhantomData<T>) -> #ty {
                     <T as #path>::#item
                 }
 
-                of(#with(::core::marker::PhantomData::<#field>))
+                of(#remote(::core::marker::PhantomData::<#described>))
             }},
         }
     }
@@ -303,10 +304,15 @@ fn derive(direction: Direction, mut input: DeriveInput) -> syn::Result<Tokens> {
 
 struct Taba<'a> {
     container: Attrs,
-    fields: Vec<(&'a syn::Field, Attrs)>,
+    fields: Vec<FieldAttrs<'a>>,
+}
 
-    /// The fields under serde's `with`, each with its `remote` type's function.
-    withs: Vec<(&'a syn::Field, syn::Path)>,
+struct FieldAttrs<'a> {
+    original: &'a syn::Field,
+    taba: Attrs,
+
+    /// Its `remote` type's function, from `#[serde(with = ...)]`.
+    remote: Option<syn::Path>,
 }
 
 impl<'a> Taba<'a> {
@@ -324,45 +330,39 @@ impl<'a> Taba<'a> {
             }
         };
 
-        let attrs = fields
-            .iter()
-            .map(|field| (field.original, Attrs::parse(ctxt, direction, &field.original.attrs)));
-        let withs = fields.iter().filter_map(|field| {
-            let path = with(direction, &field.attrs)?;
-            Some((field.original, path))
+        let fields = fields.into_iter().map(|field| FieldAttrs {
+            original: field.original,
+            taba: Attrs::parse(ctxt, direction, &field.original.attrs),
+            remote: with(direction, &field.attrs),
         });
         Self {
             container: Attrs::parse(ctxt, direction, &container.original.attrs),
-            fields: attrs.collect(),
-            withs: withs.collect(),
+            fields: fields.collect(),
         }
     }
 
-    fn attrs(&self, field: &Field) -> Option<&Attrs> {
-        let mut fields = self.fields.iter();
-        fields.find(|(original, _)| ptr::eq(*original, field.original)).map(|(_, attrs)| attrs)
+    fn attrs(&self, field: &Field) -> Option<&FieldAttrs<'a>> {
+        self.fields.iter().find(|attrs| ptr::eq(attrs.original, field.original))
     }
 
     fn field(&self, field: &Field) -> Option<&syn::Type> {
-        self.attrs(field)?.stand_in.as_ref()
+        self.attrs(field)?.taba.stand_in.as_ref()
     }
 
     fn allows_precision_loss(&self, field: &Field) -> bool {
-        self.attrs(field).is_some_and(|attrs| attrs.allows_precision_loss)
+        self.container.allows_precision_loss
+            || self.attrs(field).is_some_and(|attrs| attrs.taba.allows_precision_loss)
     }
 
     fn with(&self, field: &Field) -> Option<&syn::Path> {
-        let mut withs = self.withs.iter();
-        withs.find(|(original, _)| ptr::eq(*original, field.original)).map(|(_, path)| path)
+        self.attrs(field)?.remote.as_ref()
     }
 
     fn json(&'a self, field: &Field<'a>) -> Json<'a> {
-        if let Some(ty) = self.field(field) {
-            return Json::Type(ty);
-        }
-        match self.with(field) {
-            Some(with) => Json::With { with, ty: field.ty },
-            None => Json::Type(field.ty),
+        let allows_precision_loss = self.allows_precision_loss(field);
+        match self.field(field) {
+            Some(ty) => Json { ty, remote: None, allows_precision_loss },
+            None => Json { ty: field.ty, remote: self.with(field), allows_precision_loss },
         }
     }
 }
@@ -420,22 +420,24 @@ fn with(direction: Direction, field: &attr::Field) -> Option<syn::Path> {
     Some(path)
 }
 
-/// Some JSON, by the type whose impl describes it.
+/// The JSON representation of a type.
 #[derive(Copy, Clone)]
-enum Json<'a> {
-    Type(&'a syn::Type),
+struct Json<'a> {
+    /// The type, or the one `#[taba(with = ...)]` describes it as.
+    ty: &'a syn::Type,
 
-    /// A `remote` type's, which only a call to `with` can name.
-    With {
-        with: &'a syn::Path,
-        ty: &'a syn::Type,
-    },
+    /// The path to a `remote` type, from `#[serde(with = ...)]`.
+    remote: Option<&'a syn::Path>,
+
+    /// Whether 64-bit integers can be a `number`, which loses precision past 2<sup>53</sup>.
+    allows_precision_loss: bool,
 }
 
-impl<'a> Json<'a> {
-    fn ty(self) -> &'a syn::Type {
-        match self {
-            Json::Type(ty) | Json::With { ty, .. } => ty,
+impl Json<'_> {
+    fn apply_attrs(self, shape: Tokens) -> Tokens {
+        match self.allows_precision_loss {
+            true => quote!(_taba::Shape::AllowPrecisionLoss(&#shape)),
+            false => shape,
         }
     }
 }
@@ -459,9 +461,6 @@ struct Expander<'a> {
     taba: &'a Taba<'a>,
     source: Source<'a>,
 
-    /// The JSON without `#[taba(allow_precision_loss)]`.
-    lossless: Vec<Json<'a>>,
-
     /// The type parameters its TypeScript declaration takes, in order.
     parameters: Vec<Ident>,
 }
@@ -475,6 +474,17 @@ enum Source<'a> {
     Own(&'a Data<'a>),
 }
 
+impl<'a> Source<'a> {
+    fn jsons(&self, direction: Direction, taba: &'a Taba<'a>) -> Vec<Json<'a>> {
+        match self {
+            Source::Through(json) => vec![*json],
+            Source::Own(data) => {
+                present(direction, data).into_iter().map(|field| taba.json(field)).collect()
+            }
+        }
+    }
+}
+
 impl<'a> Expander<'a> {
     fn new(
         ctxt: &Ctxt,
@@ -484,17 +494,20 @@ impl<'a> Expander<'a> {
     ) -> Self {
         let transparent = container.data.all_fields().find(|field| field.attrs.transparent());
         let through = taba.container.stand_in.as_ref().or(direction.converted(&container.attrs));
-        let (source, described): (_, Vec<_>) = match (through, transparent) {
-            (Some(ty), _) => (Source::Through(Json::Type(ty)), Vec::new()),
+        let through = through.map(|ty| {
+            let allows_precision_loss = taba.container.allows_precision_loss;
+            Json { ty, remote: None, allows_precision_loss }
+        });
+        let (source, fields): (_, Vec<_>) = match (through, transparent) {
+            (Some(json), _) => (Source::Through(json), Vec::new()),
             (None, Some(field)) => (Source::Through(taba.json(field)), vec![field]),
             (None, None) => (Source::Own(&container.data), present(direction, &container.data)),
         };
 
         // the bare identifiers in the types the shape is built from
         let mut mentions = Mentions(Vec::new());
-        let described_types = described.iter().map(|field| taba.json(field).ty());
-        for ty in through.into_iter().chain(described_types) {
-            mentions.visit_type(ty);
+        for json in source.jsons(direction, taba) {
+            mentions.visit_type(json.ty);
         }
 
         let generics = container.generics;
@@ -505,16 +518,7 @@ impl<'a> Expander<'a> {
         let used = generics.type_params().filter(|param| mentions.0.contains(&param.ident));
         let parameters = used.map(|param| param.ident.clone()).collect();
 
-        let lossless = match taba.container.allows_precision_loss {
-            true => Vec::new(),
-            false => {
-                let fields = described.iter().filter(|field| !taba.allows_precision_loss(field));
-                let fields = fields.map(|field| taba.json(field));
-                through.map(Json::Type).into_iter().chain(fields).collect()
-            }
-        };
-
-        for field in described {
+        for field in fields {
             if direction.hides(&field.attrs)
                 && taba.field(field).is_none()
                 && taba.with(field).is_none()
@@ -528,7 +532,7 @@ impl<'a> Expander<'a> {
             }
         }
 
-        let expander = Self { direction, container, taba, source, lossless, parameters };
+        let expander = Self { direction, container, taba, source, parameters };
         expander.refuse(ctxt);
         expander
     }
@@ -596,7 +600,8 @@ impl<'a> Expander<'a> {
         let trait_impl = self.trait_impl(&reference);
         let request = self.request(&named);
         let remote = self.remote();
-        let integer_checks = self.lossless.iter().map(|json| self.integer_check(*json));
+        let jsons = self.source.jsons(self.direction, self.taba);
+        let integer_checks = jsons.into_iter().map(|json| self.integer_check(json));
         quote! {
             const _: () = {
                 use ::taba::__private::typescript as _taba;
@@ -714,9 +719,9 @@ impl<'a> Expander<'a> {
             #[allow(unused_imports)]
             use #procedure::NotProcedure as _;
 
-            const _: () = <_taba::HoldsLossyInteger<{ #procedure::Lossy::<#ident>::OUTPUT }>
+            const _: () = <_taba::HoldsBigInt<{ #procedure::BigInts::<#ident>::OUTPUT }>
                 as #procedure::LosslessOutput>::CHECKED;
-            const _: () = <_taba::HoldsLossyInteger<{ #procedure::Lossy::<#ident>::ERROR }>
+            const _: () = <_taba::HoldsBigInt<{ #procedure::BigInts::<#ident>::ERROR }>
                 as #procedure::LosslessError>::CHECKED;
         };
 
@@ -753,27 +758,24 @@ impl<'a> Expander<'a> {
         })
     }
 
-    /// A const that fails to compile if `json` holds a lossy integer.
+    /// A const that fails to compile if `json` holds a 64-bit integer.
     fn integer_check(&self, json: Json) -> Tokens {
         let mut replace =
             ReplaceGenerics { generics: self.container.generics, parameters: &self.parameters };
-        let mut ty = json.ty().clone();
+        let mut ty = json.ty.clone();
         replace.visit_type_mut(&mut ty);
-        let shape = match json {
-            Json::Type(_) => self.direction.shape(Json::Type(&ty)),
-            Json::With { with, .. } => {
-                let mut with = with.clone();
-                replace.visit_path_mut(&mut with);
-                self.direction.shape(Json::With { with: &with, ty: &ty })
-            }
-        };
+        let mut remote = json.remote.cloned();
+        if let Some(remote) = &mut remote {
+            replace.visit_path_mut(remote);
+        }
+        let shape = self.direction.shape(Json { ty: &ty, remote: remote.as_ref(), ..json });
 
         // the last token's span on `>` makes the error underline the whole type
-        let first = json.ty().span();
-        let tokens = json.ty().to_token_stream().into_iter();
+        let first = json.ty.span();
+        let tokens = json.ty.to_token_stream().into_iter();
         let close = quote_spanned!(tokens.last().map_or(first, |token| token.span())=> >);
         let holds = quote_spanned! {first=>
-            _taba::HoldsLossyInteger<{ _taba::Shape::holds_lossy_integer(&#shape) }#close
+            _taba::HoldsBigInt<{ _taba::Shape::holds_bigint(&#shape) }#close
         };
         quote_spanned!(first=> const _: () = <#holds as _taba::Lossless>::CHECKED;)
     }
@@ -782,7 +784,7 @@ impl<'a> Expander<'a> {
     fn reference(&self, named: &Tokens) -> Tokens {
         let arguments = self.parameters.iter().map(|parameter| {
             let ty = parse_quote!(#parameter);
-            self.direction.shape(Json::Type(&ty))
+            self.direction.shape(Json { ty: &ty, remote: None, allows_precision_loss: false })
         });
         quote!(_taba::Shape::Reference(#named, &[#(#arguments),*]))
     }
@@ -791,7 +793,7 @@ impl<'a> Expander<'a> {
     ///
     /// `BTreeMap<T, u32>: Input` also needs `T: Key`.
     fn inner_bound(&self, inner: Option<Json>) -> Option<Tokens> {
-        let Json::Type(inner) = inner? else { return None };
+        let Json { ty: inner, remote: None, .. } = inner? else { return None };
         let path = self.direction.trait_path();
         // without parameters the bound adds nothing, and rustc would report a missing impl twice
         (!self.parameters.is_empty()).then(|| quote!(#inner: #path,))

@@ -4,6 +4,6 @@ error[E0277]: this procedure's `Output` holds a 64-bit integer
 7 | struct CountTodos;
   |        ^^^^^^^^^^ its `Output` rounds past 2^53 in JavaScript
   |
-  = help: the trait `taba::__private::procedure::LosslessOutput` is not implemented for `taba::__private::typescript::HoldsLossyInteger<true>`
+  = help: the trait `taba::__private::procedure::LosslessOutput` is not implemented for `taba::__private::typescript::HoldsBigInt<true>`
   = note: values like `u64::MAX` round out of range and fail to read back
   = note: if rounding is fine, wrap it in a newtype with `#[taba(allow_precision_loss)]`

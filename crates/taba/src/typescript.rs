@@ -25,8 +25,8 @@ use core::{fmt::Debug, hash::Hash, marker::PhantomData, panic::Location};
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        Direction, HoldsLossyInteger, Input, Lossless, Named, Object, Optionality, Output,
-        Parameter, Placeholder, Property, Request, Rest, Shape, Variant,
+        Direction, HoldsBigInt, Input, Lossless, Named, Object, Optionality, Output, Parameter,
+        Placeholder, Property, Request, Rest, Shape, Variant,
     };
 }
 
@@ -39,8 +39,13 @@ pub enum Shape {
     /// `number`.
     Number,
 
-    /// `number`, which rounds a 64-bit integer past 2<sup>53</sup>.
-    LossyInteger,
+    /// An integer that needs a `bigint` to stay exact.
+    BigInt,
+
+    /// A field or type with `#[taba(allow_precision_loss)]`.
+    ///
+    /// Each [`Shape::BigInt`] in it is a `number`, which rounds past 2<sup>53</sup>.
+    AllowPrecisionLoss(&'static Shape),
 
     /// `string`.
     String,
@@ -88,19 +93,23 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// Whether it holds a [`Shape::LossyInteger`], not counting referenced declarations.
-    pub const fn holds_lossy_integer(&self) -> bool {
+    /// Whether it holds a [`Shape::BigInt`] without `#[taba(allow_precision_loss)]`.
+    ///
+    /// The derives refuse one, since a `number` can't hold every 64-bit integer.
+    pub const fn holds_bigint(&self) -> bool {
         match self {
-            Shape::LossyInteger => true,
-            Shape::Array(item) | Shape::Record(item) => item.holds_lossy_integer(),
-            Shape::Tuple(shapes) | Shape::Union(shapes) | Shape::Reference(_, shapes) => {
-                any_lossy_integer(shapes)
-            }
-            Shape::Object(object) => object.holds_lossy_integer(),
+            Shape::BigInt => true,
+            Shape::Array(item) | Shape::Record(item) => item.holds_bigint(),
+            Shape::Tuple(shapes) | Shape::Union(shapes) => any_bigint(shapes),
+
+            // the `u64` in `Page<u64>`, since `Page`'s own fields are checked when it's derived
+            Shape::Reference(_, arguments) => any_bigint(arguments),
+
+            Shape::Object(object) => object.holds_bigint(),
             Shape::Tagged { variants, .. } => {
                 let mut index = 0;
                 while index < variants.len() {
-                    if variants[index].object.holds_lossy_integer() {
+                    if variants[index].object.holds_bigint() {
                         return true;
                     }
                     index += 1;
@@ -112,6 +121,7 @@ impl Shape {
             // purposefully exhaustive
             Shape::Boolean
             | Shape::Number
+            | Shape::AllowPrecisionLoss(_)
             | Shape::String
             | Shape::Null
             | Shape::Never
@@ -121,10 +131,10 @@ impl Shape {
     }
 }
 
-const fn any_lossy_integer(shapes: &[Shape]) -> bool {
+const fn any_bigint(shapes: &[Shape]) -> bool {
     let mut index = 0;
     while index < shapes.len() {
-        if shapes[index].holds_lossy_integer() {
+        if shapes[index].holds_bigint() {
             return true;
         }
         index += 1;
@@ -144,17 +154,17 @@ pub struct Object {
 }
 
 impl Object {
-    const fn holds_lossy_integer(&self) -> bool {
+    const fn holds_bigint(&self) -> bool {
         let mut index = 0;
         while index < self.properties.len() {
-            if self.properties[index].shape.holds_lossy_integer() {
+            if self.properties[index].shape.holds_bigint() {
                 return true;
             }
             index += 1;
         }
 
         match self.rest {
-            Rest::Parts(parts) => any_lossy_integer(parts),
+            Rest::Parts(parts) => any_bigint(parts),
             Rest::Ignored | Rest::Rejected => false,
         }
     }
@@ -323,7 +333,7 @@ macro_rules! both {
 
 both!(Shape::Boolean, bool);
 both!(Shape::Number, u8, u16, u32, i8, i16, i32);
-both!(Shape::LossyInteger, u64, usize, i64, isize);
+both!(Shape::BigInt, u64, usize, i64, isize);
 both!(Shape::String, String, char);
 both!(Shape::Null, ());
 
@@ -464,11 +474,11 @@ impl<const N: usize> Input for Parameter<N> {
 
 impl<const N: usize> Key for Parameter<N> {}
 
-/// Whether a field or type holds a [`Shape::LossyInteger`].
+/// [`Shape::holds_bigint`]'s answer as a type, so a failed check is a trait error.
 #[derive(Debug)]
-pub struct HoldsLossyInteger<const HOLDS: bool>;
+pub struct HoldsBigInt<const HOLDS: bool>;
 
-/// What the derive requires of a field or type without `#[taba(allow_precision_loss)]`.
+/// What the derive requires of a field or type.
 #[diagnostic::on_unimplemented(
     message = "this type holds a 64-bit integer",
     label = "rounds past 2^53 in JavaScript",
@@ -481,7 +491,7 @@ pub trait Lossless {
 }
 
 #[diagnostic::do_not_recommend]
-impl Lossless for HoldsLossyInteger<false> {}
+impl Lossless for HoldsBigInt<false> {}
 
 /// Everything a [`Parameter`] implements.
 ///

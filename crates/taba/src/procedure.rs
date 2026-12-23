@@ -7,12 +7,14 @@ use serde_core::{Serialize, Serializer};
 
 use crate::{
     Output,
-    typescript::{HoldsLossyInteger, Named, Request, Shape},
+    typescript::{HoldsBigInt, Named, Request, Shape},
 };
 
 #[doc(hidden)]
 pub mod __private {
-    pub use super::{Declaration, LosslessError, LosslessOutput, Lossy, NotProcedure, ReplyShape};
+    pub use super::{
+        BigInts, Declaration, LosslessError, LosslessOutput, NotProcedure, ReplyShape,
+    };
 }
 
 /// What TypeScript can call or iterate.
@@ -163,7 +165,7 @@ impl Output for Never {
     const __SHAPE: Shape = Shape::Never;
 }
 
-/// Whether a procedure's `Output` and `Error` hold a [`Shape::LossyInteger`].
+/// Whether a procedure's `Output` and `Error` hold a [`Shape::BigInt`].
 ///
 /// ```rust,ignore
 /// impl Procedure for CountTodos {
@@ -171,22 +173,22 @@ impl Output for Never {
 ///     ...
 /// }
 ///
-/// Lossy::<CountTodos>::OUTPUT // true
-/// Lossy::<Todo>::OUTPUT       // false, from `NotProcedure`
+/// BigInts::<CountTodos>::OUTPUT // true
+/// BigInts::<Todo>::OUTPUT       // false, from `NotProcedure`
 /// ```
 #[derive(Debug)]
-pub struct Lossy<P>(PhantomData<P>);
+pub struct BigInts<P>(PhantomData<P>);
 
-impl<P: Procedure<Output: IntoReply<Reply: Reply>>> Lossy<P> {
-    /// Whether `P::Output` holds a [`Shape::LossyInteger`].
+impl<P: Procedure<Output: IntoReply<Reply: Reply>>> BigInts<P> {
+    /// Whether `P::Output` holds a [`Shape::BigInt`].
     pub const OUTPUT: bool = match &<<P::Output as IntoReply>::Reply as Reply>::SHAPE {
-        ReplyShape::Once(shape) | ReplyShape::AsyncIter(shape) => shape.holds_lossy_integer(),
+        ReplyShape::Once(shape) | ReplyShape::AsyncIter(shape) => shape.holds_bigint(),
     };
 }
 
-impl<P: Procedure<Error: Output>> Lossy<P> {
-    /// Whether `P::Error` holds a [`Shape::LossyInteger`].
-    pub const ERROR: bool = P::Error::__SHAPE.holds_lossy_integer();
+impl<P: Procedure<Error: Output>> BigInts<P> {
+    /// Whether `P::Error` holds a [`Shape::BigInt`].
+    pub const ERROR: bool = P::Error::__SHAPE.holds_bigint();
 }
 
 /// What the derive reads for a type that isn't a procedure.
@@ -198,7 +200,7 @@ pub trait NotProcedure {
     const ERROR: bool = false;
 }
 
-impl<P> NotProcedure for Lossy<P> {}
+impl<P> NotProcedure for BigInts<P> {}
 
 /// What the derive requires of a procedure's `Output`.
 #[diagnostic::on_unimplemented(
@@ -213,7 +215,7 @@ pub trait LosslessOutput {
 }
 
 #[diagnostic::do_not_recommend]
-impl LosslessOutput for HoldsLossyInteger<false> {}
+impl LosslessOutput for HoldsBigInt<false> {}
 
 /// What the derive requires of a procedure's `Error`.
 #[diagnostic::on_unimplemented(
@@ -228,4 +230,4 @@ pub trait LosslessError {
 }
 
 #[diagnostic::do_not_recommend]
-impl LosslessError for HoldsLossyInteger<false> {}
+impl LosslessError for HoldsBigInt<false> {}
