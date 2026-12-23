@@ -37,6 +37,9 @@ const FILE_DECLARATIONS: &str = "index.d.ts";
 /// Each declarations file's map, from each declaration to its Rust type.
 const FILE_MAP: &str = "index.d.ts.map";
 
+/// Platform-independent client paths, e.g. `app/todos/index.js`.
+type ClientPath = String;
+
 /// The TypeScript client for an app's procedures and types.
 ///
 /// `Foo` is what `serde_json` writes for `Foo`, and `Foo.Input` is what it reads as `Foo`.
@@ -148,14 +151,8 @@ impl TypeScript {
     /// Every procedure and file taba won't write, before it writes any, or a file it can't write.
     pub fn write(mut self) -> Result<(), WriteError> {
         let packages = print::packages().map_err(WriteError::metadata)?;
-        let mut refusals = BTreeSet::new();
         let allocator = Allocator::default();
-        let files = self.files(Ts::new(&allocator), &mut refusals);
-        resolve::refuse_folded(files.iter().map(|(path, _)| path.as_path()), &mut refusals);
-        if !refusals.is_empty() {
-            return Err(WriteError::refused(refusals));
-        }
-
+        let files = self.files(Ts::new(&allocator))?;
         for (path, text) in self.finished(files, &packages)? {
             write(&path, &text)?;
         }

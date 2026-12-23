@@ -3,7 +3,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, iter, mem,
-    path::PathBuf,
 };
 
 use taba::__private::{
@@ -21,7 +20,7 @@ use super::{
         Declarations, Declaring, Origins, Printer,
         ts::{Comments, Ident, Ts},
     },
-    FILE_MAP, FILE_SCRIPT, TestRunner, takes_request,
+    ClientPath, FILE_MAP, FILE_SCRIPT, TestRunner, takes_request,
 };
 
 /// The npm package each module's files import.
@@ -70,8 +69,8 @@ impl Module<'_> {
     }
 
     /// Its directory inside the client, like `game/shop`.
-    pub(super) fn dir(&self) -> PathBuf {
-        self.path.iter().collect()
+    pub(super) fn dir(&self) -> ClientPath {
+        self.path.join("/")
     }
 
     /// Its `index.js`, a function calling each procedure through `@taba-build/rpc`.
@@ -108,7 +107,7 @@ impl Module<'_> {
     fn exports<'a>(&self, ts: Ts<'a>) -> Statement<'a> {
         let procedures = self.procedures.iter();
         let names = procedures.map(|(&function, procedure)| (function, (procedure.named)().path()));
-        ts.export_from(names, &format!("../{}/{FILE_SCRIPT}", self.path.join("/")))
+        ts.export_from(names, &format!("../{}/{FILE_SCRIPT}", self.dir()))
     }
 }
 

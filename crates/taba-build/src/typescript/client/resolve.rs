@@ -10,7 +10,7 @@ use taba::__private::procedure::Declaration;
 
 use super::{
     super::ts::{Ident, Ts},
-    FILE_DECLARATIONS, FILE_SCRIPT, TypeScript,
+    ClientPath, FILE_DECLARATIONS, FILE_SCRIPT, TypeScript, WriteError,
     file::{File, Module, procedures_file, procedures_script, root_script, types_file},
 };
 
@@ -22,33 +22,38 @@ impl TypeScript {
     pub(super) fn files<'a>(
         &self,
         ts: Ts<'a>,
-        refusals: &mut BTreeSet<Refusal>,
-    ) -> Vec<(PathBuf, File<'a>)> {
+    ) -> Result<BTreeMap<ClientPath, File<'a>>, WriteError> {
+        let mut refusals = BTreeSet::new();
         for name in self.types.crates() {
             if Ident::new(name).is_none() {
                 refusals.insert(Refusal::Crate(name));
             }
         }
 
-        let modules = self.modules(refusals);
+        let modules = self.modules(&mut refusals);
         let connects = !modules.is_empty();
         let types = types_file(ts, &self.types, connects);
-        let mut files = vec![(self.dir.join(FILE_DECLARATIONS), types)];
+        let mut files = BTreeMap::from([(FILE_DECLARATIONS.to_owned(), types)]);
         if connects {
-            files.push((self.dir.join(FILE_SCRIPT), root_script(ts)));
+            files.insert(FILE_SCRIPT.to_owned(), root_script(ts));
         }
 
         for module in &modules {
-            let dir = self.dir.join(module.dir());
-            files.push((dir.join(FILE_SCRIPT), module.script(ts)));
-            files.push((dir.join(FILE_DECLARATIONS), module.declarations(ts)));
+            let dir = module.dir();
+            files.insert(format!("{dir}/{FILE_SCRIPT}"), module.script(ts));
+            files.insert(format!("{dir}/{FILE_DECLARATIONS}"), module.declarations(ts));
         }
 
         if !self.test_runners.is_empty() {
             files.extend(self.test_files(ts, &modules));
         }
 
-        files
+        refuse_folded(files.keys(), &mut refusals);
+        if !refusals.is_empty() {
+            return Err(WriteError::refused(refusals));
+        }
+
+        Ok(files)
     }
 
     /// The modules with procedures, refusing each name a module can't export.
@@ -82,16 +87,15 @@ impl TypeScript {
     }
 
     /// The `test` directory, which exports every procedure and a mock for each test runner.
-    fn test_files<'a>(&self, ts: Ts<'a>, modules: &[Module]) -> Vec<(PathBuf, File<'a>)> {
-        let dir = self.dir.join("test");
+    fn test_files<'a>(&self, ts: Ts<'a>, modules: &[Module]) -> Vec<(ClientPath, File<'a>)> {
         let mut files = vec![
-            (dir.join(FILE_SCRIPT), procedures_script(ts, modules)),
-            (dir.join(FILE_DECLARATIONS), procedures_file(ts, modules)),
+            (format!("test/{FILE_SCRIPT}"), procedures_script(ts, modules)),
+            (format!("test/{FILE_DECLARATIONS}"), procedures_file(ts, modules)),
         ];
         for runner in &self.test_runners {
-            let dir = dir.join(runner.slug());
-            files.push((dir.join(FILE_SCRIPT), runner.mock_script(ts)));
-            files.push((dir.join(FILE_DECLARATIONS), runner.mock_declarations(ts)));
+            let dir = format!("test/{}", runner.slug());
+            files.push((format!("{dir}/{FILE_SCRIPT}"), runner.mock_script(ts)));
+            files.push((format!("{dir}/{FILE_DECLARATIONS}"), runner.mock_declarations(ts)));
         }
 
         files
@@ -110,12 +114,12 @@ fn function_name(declaration: &Declaration) -> Result<Ident<'static>, Refusal> {
 }
 
 /// Refuses paths that differ only in casing, so every platform behaves the same.
-pub(super) fn refuse_folded<'a>(
-    files: impl Iterator<Item = &'a Path>,
+fn refuse_folded<'a>(
+    files: impl Iterator<Item = &'a ClientPath>,
     refusals: &mut BTreeSet<Refusal>,
 ) {
     let mut names = BTreeMap::new();
-    for path in files.flat_map(Path::ancestors) {
+    for path in files.flat_map(|file| Path::new(file).ancestors()) {
         let first = *names.entry(path.to_string_lossy().to_lowercase()).or_insert(path);
         if first.file_name() != path.file_name() {
             refusals.insert(Refusal::Folded([first, path].map(Path::to_path_buf)));
