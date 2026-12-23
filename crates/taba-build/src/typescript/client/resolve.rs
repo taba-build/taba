@@ -11,7 +11,6 @@ use taba::__private::procedure::Declaration;
 use super::{
     super::ts::{Ident, Ts},
     FILE_DECLARATIONS, FILE_SCRIPT, TypeScript,
-    disk::{Change, Found},
     file::{File, Module, procedures_file, procedures_script, root_script, types_file},
 };
 
@@ -110,77 +109,18 @@ fn function_name(declaration: &Declaration) -> Result<Ident<'static>, Refusal> {
     Ident::new(function).ok_or(Refusal::Name { procedure, function })
 }
 
-/// The changes that replace the files taba wrote with `files`.
-///
-/// Refuses anything else in the way. Case doesn't matter, so every platform behaves the same.
-pub(super) fn plan(
-    found: &BTreeMap<PathBuf, Found>,
-    files: BTreeMap<PathBuf, String>,
+/// Refuses paths that differ only in casing, so every platform behaves the same.
+pub(super) fn refuse_folded<'a>(
+    files: impl Iterator<Item = &'a Path>,
     refusals: &mut BTreeSet<Refusal>,
-) -> Vec<Change> {
-    let dirs: BTreeSet<&Path> = files.keys().flat_map(|path| path.ancestors().skip(1)).collect();
+) {
     let mut names = BTreeMap::new();
-    for path in files.keys().flat_map(|path| path.ancestors()) {
-        let first = *names.entry(lowercase(path)).or_insert(path);
+    for path in files.flat_map(Path::ancestors) {
+        let first = *names.entry(path.to_string_lossy().to_lowercase()).or_insert(path);
         if first.file_name() != path.file_name() {
             refusals.insert(Refusal::Folded([first, path].map(Path::to_path_buf)));
         }
     }
-    let held: BTreeSet<&Path> = found.keys().filter_map(|path| path.parent()).collect();
-
-    let mut left = BTreeSet::new();
-    let mut changes = Vec::new();
-
-    // `rev` reaches a directory's contents before the directory
-    for (path, found) in found.iter().rev() {
-        let path = path.as_path();
-        let stays = match found {
-            Found::Taba(_) if files.contains_key(path) => true,
-            Found::Taba(_) => {
-                changes.push(Change::RemoveFile(path.to_path_buf()));
-                false
-            }
-
-            Found::Dir if dirs.contains(path) => true,
-            Found::Dir if held.contains(path) && !left.contains(path) => {
-                changes.push(Change::RemoveDir(path.to_path_buf()));
-                false
-            }
-
-            _ => {
-                match (found, names.get(&lowercase(path))) {
-                    (_, Some(&wanted)) if wanted.file_name() != path.file_name() => {
-                        let wanted = wanted.to_path_buf();
-                        refusals.insert(Refusal::Casing { found: path.to_path_buf(), wanted });
-                    }
-                    (Found::Dir, Some(&wanted)) if dirs.contains(wanted) => {}
-                    (_, Some(_)) => {
-                        refusals.insert(Refusal::Unmarked(path.to_path_buf()));
-                    }
-                    (_, None) => {}
-                }
-                true
-            }
-        };
-
-        if stays && let Some(parent) = path.parent() {
-            left.insert(parent);
-        }
-    }
-
-    // last, or removing a stale `Foo` takes the new `foo` with it on a case-insensitive disk
-    for (path, contents) in files {
-        match found.get(&path) {
-            Some(Found::Taba(disk)) if *disk == contents => {}
-            _ => changes.push(Change::Write(path, contents)),
-        }
-    }
-
-    changes
-}
-
-fn lowercase(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
 }
 
 /// A reason [`TypeScript::write`] failed.
@@ -190,8 +130,6 @@ pub(super) enum Refusal {
     Dollar { procedure: String, function: &'static str },
     Duplicate { procedures: BTreeSet<String>, function: &'static str },
     Crate(&'static str),
-    Unmarked(PathBuf),
-    Casing { found: PathBuf, wanted: PathBuf },
     Folded([PathBuf; 2]),
 }
 
@@ -217,11 +155,6 @@ impl fmt::Display for Refusal {
                 )
             }
             Self::Crate(name) => write!(f, "crate `{name}`: can't name a namespace in the client"),
-            Self::Unmarked(path) => write!(f, "{}: taba didn't write it", path.display()),
-            Self::Casing { found, wanted } => {
-                let (found, wanted) = (found.display(), wanted.display());
-                write!(f, "{found}: differs from taba's {wanted} only in casing")
-            }
             Self::Folded([first, second]) => {
                 let (first, second) = (first.display(), second.display());
                 write!(f, "{first}, {second}: taba would write both, which differ only in casing")

@@ -53,12 +53,11 @@ hover show your docs, and go-to-definition take you back to your Rust.
 
 ### Can my formatter run on taba's TypeScript?
 
-Yes. Taba keeps your formatting, and go-to-definition still takes you to your Rust.
+Yes, if Taba runs it. Pass your formatter to
+[`TypeScript::transform`](https://docs.rs/taba-build/latest/taba_build/struct.TypeScript.html#method.transform),
+and go-to-definition still takes you to your Rust.
 
-To format as Taba writes, pass your formatter to
-[`TypeScript::transform`](https://docs.rs/taba-build/latest/taba_build/struct.TypeScript.html#method.transform).
-Without it, formatting still works, but go-to-definition can land on the wrong line until Taba
-writes the files again.
+Formatting the files yourself lasts until the next time Taba writes them.
 
 ## RPC
 
