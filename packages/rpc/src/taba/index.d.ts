@@ -10,21 +10,56 @@ declare namespace serde_json.value {
     | {
         [key: string]: $.serde_json.value.Value;
       };
-  export namespace Value {
-    export type Input =
-      | null
-      | boolean
-      | number
-      | string
-      | $.serde_json.value.Value.Input[]
-      | {
-          [key: string]: $.serde_json.value.Value.Input;
-        };
-  }
 }
 declare namespace taba.rpc.wire {
-  /** What a frame answers its message with. */
+  /** What TypeScript gets from a poll. */
   export type Answer =
+    | {
+        kind: "Call";
+        value: [number, $.taba.rpc.wire.Outcome];
+      }
+    | {
+        kind: "Next";
+        value: [number, $.taba.rpc.wire.Outcome | null];
+      };
+  export namespace Header {
+    /**
+     * Everything about a request except its JSON.
+     *
+     * The request goes on the next line, so we never splice JSON by hand.
+     */
+    export type Input = {
+      id: number;
+      kind: $.taba.rpc.wire.Kind.Input;
+      procedure: string;
+    };
+  }
+  export namespace Kind {
+    /** How to answer a request. */
+    export type Input = "Call" | "AsyncIter";
+  }
+  export namespace Message {
+    /**
+     * What TypeScript sends.
+     *
+     * `T` is a [`Header`] until [`Messages::parse`] adds the request.
+     */
+    export type Input<T> =
+      | {
+          kind: "Start";
+          value: T;
+        }
+      | {
+          kind: "Next";
+          value: number;
+        }
+      | {
+          kind: "Cancel";
+          value: number;
+        };
+  }
+  /** A handler's result, or why there isn't one. */
+  export type Outcome =
     | {
         kind: "Value";
         value: $.serde_json.value.Value;
@@ -37,41 +72,7 @@ declare namespace taba.rpc.wire {
         kind: "Reject";
         value: $.taba.rpc.wire.Rejection;
       };
-  /** What a poll returns. */
-  export type Frame =
-    | {
-        kind: "Call";
-        value: [number, $.taba.rpc.wire.Answer];
-      }
-    | {
-        kind: "Next";
-        value: [number, $.taba.rpc.wire.Answer | null];
-      };
-  export namespace Message {
-    /**
-     * Requests from TypeScript.
-     *
-     * `value` comes last for [`RawValue`]'s deferred parsing.
-     */
-    export type Input =
-      | {
-          kind: "Call";
-          value: [number, string, $.serde_json.value.Value.Input];
-        }
-      | {
-          kind: "AsyncIter";
-          value: [number, string, $.serde_json.value.Value.Input];
-        }
-      | {
-          kind: "Next";
-          value: number;
-        }
-      | {
-          kind: "Cancel";
-          value: number;
-        };
-  }
-  /** Why [`taba`](crate) rejected a request. */
+  /** Why a request got no result. */
   export type Rejection =
     | {
         kind: "Unknown";

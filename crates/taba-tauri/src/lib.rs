@@ -9,7 +9,7 @@ use std::{
 };
 
 use serde_core::Deserialize as _;
-use taba::rpc::{Frame, Messages, Router, Session};
+use taba::rpc::{Answer, Messages, Router, Session};
 use tauri::{
     App, Builder, Context, Runtime, WindowEvent,
     async_runtime::{self, TokioHandle},
@@ -159,7 +159,7 @@ impl Sessions {
     fn poll<R: Runtime>(
         &self,
         message: &InvokeMessage<R>,
-    ) -> impl Future<Output = Result<Frame, InvokeError>> + Send + use<R> {
+    ) -> impl Future<Output = Result<Answer, InvokeError>> + Send + use<R> {
         let poll = self.lock().get(message).map(|session| session.poll());
         async move { poll?.await.ok_or_else(ended) }
     }
@@ -282,7 +282,7 @@ mod tests {
     }
 
     fn no_messages() -> InvokeBody {
-        InvokeBody::Raw(b"[]".to_vec())
+        InvokeBody::Raw(Vec::new())
     }
 
     fn router() -> Router {
@@ -321,7 +321,8 @@ mod tests {
         let mock = Mock::new(mock_builder().taba(router()));
         let main = mock.webview("main");
         let id = main.connect();
-        insta::assert_snapshot!(main.send(&id, InvokeBody::Json(b"[]".as_slice().into())), @"null");
+        let next = br#"{"kind":"Next","value":0}"#;
+        insta::assert_snapshot!(main.send(&id, InvokeBody::Json(next.as_slice().into())), @"null");
     }
 
     #[test]

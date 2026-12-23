@@ -1,12 +1,22 @@
 //! Rust <-> TypeScript.
+//!
+//! TypeScript does all the asking. It sends [`Message`]s and polls for the [`Answer`]s. Rust never
+//! sends anything on its own, which keeps transports simple.
+//!
+//! Async iterators work the same way. We don't touch a handler's stream until a [`Message::Next`]
+//! comes in. A slow reader can take its time instead of getting flooded.
 
 use alloc::{
+    borrow::ToOwned,
     boxed::Box,
     string::{String, ToString},
     vec::Vec,
 };
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{self, DeserializeOwned},
+};
 use serde_json::value::RawValue;
 
 use super::Error;
@@ -46,28 +56,73 @@ impl Input for SafeInteger {
     const __SHAPE: Shape = Shape::Number;
 }
 
-/// Requests from TypeScript.
+/// What TypeScript sends.
 ///
-/// `value` comes last for [`RawValue`]'s deferred parsing.
+/// `T` is a [`Header`] until [`Messages::parse`] adds the request.
 #[derive(Debug, Deserialize, Input)]
 #[serde(tag = "kind", content = "value")]
-pub enum Message {
-    /// Answered once.
-    Call(SafeInteger, String, Box<RawValue>),
+pub enum Message<T> {
+    /// Starts a call or async iterator.
+    Start(T),
 
-    /// Answered once per [`Next`](Self::Next).
-    AsyncIter(SafeInteger, String, Box<RawValue>),
-
-    /// Pulls one value.
+    /// Asks an async iterator for its next value.
     Next(SafeInteger),
 
-    /// Abort a call or async iterator's task.
+    /// Stops a call or async iterator.
     Cancel(SafeInteger),
 }
 
-/// A send's messages, in the order TypeScript sent them.
+/// Everything about a request except its JSON.
+///
+/// The request goes on the next line, so we never splice JSON by hand.
+#[derive(Debug, Deserialize, Input)]
+pub struct Header {
+    pub(crate) id: SafeInteger,
+    pub(crate) kind: Kind,
+    pub(crate) procedure: String,
+}
+
+/// How to answer a request.
+#[derive(Debug, Deserialize, Input)]
+pub(crate) enum Kind {
+    /// With an [`Answer::Call`].
+    Call,
+
+    /// With an [`Answer::Next`] for each [`Message::Next`].
+    AsyncIter,
+}
+
 #[derive(Debug)]
-pub struct Messages(pub(crate) Vec<Message>);
+pub(crate) struct Start {
+    pub(crate) header: Header,
+    pub(crate) request: Request,
+}
+
+/// A request's unparsed JSON.
+#[derive(Debug)]
+pub struct Request(String);
+
+impl Request {
+    pub(crate) fn new(json: &str) -> Self {
+        Self(json.to_owned())
+    }
+
+    pub(crate) fn parse<P: DeserializeOwned>(self) -> Result<P, Outcome> {
+        serde_json::from_str(&self.0).map_err(Outcome::invalid)
+    }
+}
+
+/// The messages in one send, in order.
+///
+/// Each is a line of JSON, with a request on the line after its [`Header`].
+///
+/// ```json
+/// {"kind":"Start","value":{"id":7,"kind":"Call","procedure":"todos::Add"}}
+/// {"title":"buy milk"}
+/// {"kind":"Next","value":3}
+/// ```
+#[derive(Debug)]
+pub struct Messages(pub(crate) Vec<Message<Start>>);
 
 impl Messages {
     /// Reads a send's body.
@@ -76,73 +131,86 @@ impl Messages {
     ///
     /// `body` is malformed.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
-        serde_json::from_slice(body).map(Self).map_err(Error::malformed)
+        let mut lines = str::from_utf8(body).map_err(Error::utf8)?.lines();
+        let mut messages = Vec::new();
+        while let Some(line) = lines.next() {
+            messages.push(match serde_json::from_str(line).map_err(Error::malformed)? {
+                Message::Start(header) => {
+                    let request = lines.next().ok_or_else(|| Error::no_request(&header))?;
+                    Message::Start(Start { header, request: Request::new(request) })
+                }
+                Message::Next(id) => Message::Next(id),
+                Message::Cancel(id) => Message::Cancel(id),
+            });
+        }
+
+        Ok(Self(messages))
     }
 }
 
-/// What a poll returns.
-#[derive(Debug, Serialize, Output)]
-#[serde(tag = "kind", content = "value")]
-pub enum Frame {
-    /// Answers a [`Message::Call`].
-    Call(SafeInteger, Answer),
-
-    /// Answers a [`Message::Next`].
-    ///
-    /// `None` after an async iterator's last value.
-    Next(SafeInteger, Option<Answer>),
-}
-
-/// What a frame answers its message with.
+/// What TypeScript gets from a poll.
 #[derive(Debug, Serialize, Output)]
 #[serde(tag = "kind", content = "value")]
 pub enum Answer {
-    /// A handler's `Ok`.
+    /// How a call went.
+    Call(SafeInteger, Outcome),
+
+    /// How a [`Message::Next`] went.
+    ///
+    /// Anything but an [`Outcome::Value`] ends the async iterator.
+    Next(SafeInteger, Option<Outcome>),
+}
+
+/// A handler's result, or why there isn't one.
+#[derive(Debug, Serialize, Output)]
+#[serde(tag = "kind", content = "value")]
+pub enum Outcome {
+    /// The handler's `Ok`.
     Value(Box<RawValue>),
 
-    /// A handler's `Err`, which no frame follows.
+    /// The handler's `Err`.
     Error(Box<RawValue>),
 
-    /// [`taba`](crate)'s own failure, rejected in TypeScript.
+    /// Why there's no result, to be thrown in TypeScript.
     Reject(Rejection),
 }
 
-impl Answer {
+impl Outcome {
     /// Reject as [`Rejection::Invalid`].
     pub fn invalid(error: serde_json::Error) -> Self {
-        Answer::Reject(Rejection::Invalid(error.to_string()))
+        Outcome::Reject(Rejection::Invalid(error.to_string()))
     }
 
     /// Reject as [`Rejection::Unencodable`].
     pub fn unencodable(error: serde_json::Error) -> Self {
-        Answer::Reject(Rejection::Unencodable(error.to_string()))
+        Outcome::Reject(Rejection::Unencodable(error.to_string()))
     }
 }
 
-/// Why [`taba`](crate) rejected a request.
+/// Why a request got no result.
 #[derive(Debug, Serialize, Output)]
 #[serde(tag = "kind", content = "value")]
 pub enum Rejection {
-    /// A request no handler answers, and why.
+    /// The procedure has no handler for this kind of request.
     Unknown(String),
 
-    /// A request serde can't parse, and why.
+    /// Serde couldn't parse the request.
     Invalid(String),
 
-    /// A handler's result serde can't encode, and why.
+    /// Serde couldn't encode the handler's result.
     Unencodable(String),
 
-    /// A handler's panic.
+    /// The handler panicked.
     Panic(String),
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec::Vec;
+    use alloc::string::ToString;
 
     use serde_json::value::RawValue;
 
-    use super::{Answer, Frame, Message, Messages, Rejection, SafeInteger};
+    use super::{Answer, Messages, Outcome, Rejection, SafeInteger};
 
     /// [`Number.MAX_SAFE_INTEGER`]'s example.
     ///
@@ -165,32 +233,44 @@ mod tests {
 
     #[test]
     fn every_message_kind() {
-        let batch = r#"[
-            {"kind":"Call","value":[7,"buy",{"generator":"drill"}]},
-            {"kind":"AsyncIter","value":[8,"resources",{"resource":"ore"}]},
-            {"kind":"Next","value":8},
-            {"kind":"Cancel","value":8}
-        ]"#;
-        let batch: Vec<Message> = serde_json::from_str(batch).unwrap();
-        insta::assert_debug_snapshot!(batch, @r#"
+        let lines = [
+            r#"{"kind":"Start","value":{"id":7,"kind":"Call","procedure":"buy"}}"#,
+            r#"{"generator":"drill"}"#,
+            r#"{"kind":"Start","value":{"id":8,"kind":"AsyncIter","procedure":"resources"}}"#,
+            r#"{"resource":"ore"}"#,
+            r#"{"kind":"Next","value":8}"#,
+            r#"{"kind":"Cancel","value":8}"#,
+        ];
+        let Messages(messages) = Messages::parse(lines.join("\n").as_bytes()).unwrap();
+        insta::assert_debug_snapshot!(messages, @r#"
         [
-            Call(
-                SafeInteger(
-                    7,
-                ),
-                "buy",
-                RawValue(
-                    {"generator":"drill"},
-                ),
+            Start(
+                Start {
+                    header: Header {
+                        id: SafeInteger(
+                            7,
+                        ),
+                        kind: Call,
+                        procedure: "buy",
+                    },
+                    request: Request(
+                        "{\"generator\":\"drill\"}",
+                    ),
+                },
             ),
-            AsyncIter(
-                SafeInteger(
-                    8,
-                ),
-                "resources",
-                RawValue(
-                    {"resource":"ore"},
-                ),
+            Start(
+                Start {
+                    header: Header {
+                        id: SafeInteger(
+                            8,
+                        ),
+                        kind: AsyncIter,
+                        procedure: "resources",
+                    },
+                    request: Request(
+                        "{\"resource\":\"ore\"}",
+                    ),
+                },
             ),
             Next(
                 SafeInteger(
@@ -207,31 +287,31 @@ mod tests {
     }
 
     #[test]
-    fn every_frame_kind() {
+    fn every_answer_kind() {
         let json = |json: &str| RawValue::from_string(json.into()).unwrap();
-        let frames = [
-            Frame::Call(SafeInteger(0), Answer::Value(json("4"))),
-            Frame::Call(SafeInteger(1), Answer::Error(json(r#""not enough ore""#))),
-            Frame::Next(SafeInteger(2), None),
-            Frame::Call(
+        let answers = [
+            Answer::Call(SafeInteger(0), Outcome::Value(json("4"))),
+            Answer::Call(SafeInteger(1), Outcome::Error(json(r#""not enough ore""#))),
+            Answer::Next(SafeInteger(2), None),
+            Answer::Call(
                 SafeInteger(3),
-                Answer::Reject(Rejection::Unknown("no handler for `sell`".into())),
+                Outcome::Reject(Rejection::Unknown("no handler for `sell`".into())),
             ),
-            Frame::Call(
+            Answer::Call(
                 SafeInteger(4),
-                Answer::Reject(Rejection::Invalid("trailing comma".into())),
+                Outcome::Reject(Rejection::Invalid("trailing comma".into())),
             ),
-            Frame::Call(
+            Answer::Call(
                 SafeInteger(5),
-                Answer::Reject(Rejection::Unencodable("key must be a string".into())),
+                Outcome::Reject(Rejection::Unencodable("key must be a string".into())),
             ),
-            Frame::Call(
+            Answer::Call(
                 SafeInteger(6),
-                Answer::Reject(Rejection::Panic("the mine flooded".into())),
+                Outcome::Reject(Rejection::Panic("the mine flooded".into())),
             ),
         ];
-        let frames = frames.map(|frame| serde_json::to_string(&frame).unwrap());
-        insta::assert_snapshot!(frames.join("\n"), @r#"
+        let answers = answers.map(|answer| serde_json::to_string(&answer).unwrap());
+        insta::assert_snapshot!(answers.join("\n"), @r#"
         {"kind":"Call","value":[0,{"kind":"Value","value":4}]}
         {"kind":"Call","value":[1,{"kind":"Error","value":"not enough ore"}]}
         {"kind":"Next","value":[2,null]}
@@ -243,8 +323,13 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_body_says_why() {
-        let error = Messages::parse(br#"{"batch":[]}"#).unwrap_err();
-        insta::assert_snapshot!(error, @"can't read what was sent: invalid type: map, expected a sequence at line 1 column 0");
+    fn every_malformed_body() {
+        let header = r#"{"kind":"Start","value":{"id":7,"kind":"Call","procedure":"buy"}}"#;
+        let bodies = [r#"{"batch":[]}"#.into(), header.to_string()];
+        let errors = bodies.map(|body| Messages::parse(body.as_bytes()).unwrap_err().to_string());
+        insta::assert_snapshot!(errors.join("\n"), @"
+        can't read what was sent: missing field `kind` at line 1 column 12
+        can't read what was sent: no request for `buy`
+        ");
     }
 }

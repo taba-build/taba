@@ -2,11 +2,14 @@ import type { Transport } from "./index.js";
 import type { Session } from "./session.js";
 import type { taba } from "#taba/index.js";
 
-type Answer = taba.rpc.wire.Answer;
-type Message = taba.rpc.wire.Message.Input;
+type Outcome = taba.rpc.wire.Outcome;
+type Header = taba.rpc.wire.Header.Input;
+type Message<T> = taba.rpc.wire.Message.Input<T>;
+
+type Start = { header: Header; json: string };
 
 type Waiter<T> = {
-  resolve: (answer: T) => void;
+  resolve: (outcome: T) => void;
   reject: (reason: unknown) => void;
 };
 
@@ -15,9 +18,9 @@ type Waiters<T> = Map<number, Waiter<T>>;
 const encoder = new TextEncoder();
 
 export function overTransport(transport: Transport): Session {
-  const mailbox: Message[] = [];
-  const calls: Waiters<Answer> = new Map();
-  const iterators: Waiters<Answer | null> = new Map();
+  const mailbox: Message<Start>[] = [];
+  const calls: Waiters<Outcome> = new Map();
+  const iterators: Waiters<Outcome | null> = new Map();
   const connected = transport.connect();
   let flushing = false;
   let nextId = 0;
@@ -33,7 +36,7 @@ export function overTransport(transport: Transport): Session {
   }
 
   /** Batches `message` with whatever is queued when the next send starts. */
-  function queue(message: Message) {
+  function queue(message: Message<Start>) {
     if (failed) return;
     mailbox.push(message);
     if (!flushing) {
@@ -49,61 +52,32 @@ export function overTransport(transport: Transport): Session {
     flushing = false;
   }
 
-  /** Skips and rejects any request `JSON.stringify` throws on. */
-  function encode(batch: Message[]): Uint8Array<ArrayBuffer> {
-    try {
-      return body(batch);
-    } catch {
-      const good = batch.filter((message) => {
-        try {
-          JSON.stringify(message);
-          return true;
-        } catch (reason) {
-          switch (message.kind) {
-            case "Call":
-              take(calls, message.value[0])?.reject(reason);
-              break;
-            case "AsyncIter":
-              take(iterators, message.value[0])?.reject(reason);
-              break;
-            case "Next":
-            case "Cancel":
-              break; // no request to throw on
-          }
-          return false;
-        }
-      });
-      return body(good);
-    }
-  }
-
-  function wait<T>(waiters: Waiters<T>, message: Message): Promise<T> {
+  function wait<T>(waiters: Waiters<T>, id: number): Promise<T> {
     return new Promise((resolve, reject) => {
       if (failed) {
         reject(failed.reason);
         return;
       }
 
-      waiters.set(idOf(message), { resolve, reject });
-      queue(message);
+      waiters.set(id, { resolve, reject });
     });
   }
 
-  /** Hands each frame to its waiter until a poll rejects. */
+  /** Hands each answer to its waiter until a poll rejects. */
   async function polls() {
     const session = await connected;
 
     for (;;) {
-      const frame = await session.poll();
-      switch (frame.kind) {
+      const answer = await session.poll();
+      switch (answer.kind) {
         case "Call": {
-          const [id, answer] = frame.value;
-          take(calls, id)?.resolve(answer);
+          const [id, outcome] = answer.value;
+          take(calls, id)?.resolve(outcome);
           break;
         }
         case "Next": {
-          const [id, answer] = frame.value;
-          take(iterators, id)?.resolve(answer);
+          const [id, outcome] = answer.value;
+          take(iterators, id)?.resolve(outcome);
           break;
         }
       }
@@ -113,7 +87,7 @@ export function overTransport(transport: Transport): Session {
   polls().catch(fail);
 
   return {
-    call(name, request, { signal } = {}) {
+    call(name, json, { signal } = {}) {
       const id = nextId++;
       const cancel = () => {
         take(calls, id)?.reject(signal?.reason);
@@ -121,12 +95,13 @@ export function overTransport(transport: Transport): Session {
       };
 
       signal?.addEventListener("abort", cancel);
-      return wait(calls, { kind: "Call", value: [id, name, request] }).finally(() => {
+      queue({ kind: "Start", value: { header: { id, kind: "Call", procedure: name }, json } });
+      return wait(calls, id).finally(() => {
         signal?.removeEventListener("abort", cancel);
       });
     },
 
-    async *asyncIterator(name, request, { signal }) {
+    async *asyncIterator(name, json, { signal }) {
       const id = nextId++;
       const cancel = () => {
         take(iterators, id)?.reject(signal.reason);
@@ -134,15 +109,16 @@ export function overTransport(transport: Transport): Session {
       };
 
       signal.addEventListener("abort", cancel);
-      queue({ kind: "AsyncIter", value: [id, name, request] });
+      queue({ kind: "Start", value: { header: { id, kind: "AsyncIter", procedure: name }, json } });
 
       let running = true;
       try {
         while (running) {
-          const answer = await wait(iterators, { kind: "Next", value: id });
-          running = answer?.kind === "Value"; // any other answer is the last
-          if (answer === null) return;
-          yield answer;
+          queue({ kind: "Next", value: id });
+          const outcome = await wait(iterators, id);
+          running = outcome?.kind === "Value"; // any other outcome is the last
+          if (outcome === null) return;
+          yield outcome;
         }
       } finally {
         signal.removeEventListener("abort", cancel);
@@ -152,12 +128,16 @@ export function overTransport(transport: Transport): Session {
   };
 }
 
-function body(batch: Message[]): Uint8Array<ArrayBuffer> {
-  return encoder.encode(JSON.stringify(batch));
+function encode(messages: Message<Start>[]): Uint8Array<ArrayBuffer> {
+  return encoder.encode(messages.flatMap(lines).join("\n"));
 }
 
-function idOf(message: Message): number {
-  return message.kind === "Call" || message.kind === "AsyncIter" ? message.value[0] : message.value;
+function lines(message: Message<Start>): string[] {
+  if (message.kind !== "Start") return [JSON.stringify(message)];
+
+  const { header, json } = message.value;
+  const line: Message<Header> = { kind: "Start", value: header };
+  return [JSON.stringify(line), json];
 }
 
 function take<T>(waiters: Waiters<T>, id: number): Waiter<T> | undefined {

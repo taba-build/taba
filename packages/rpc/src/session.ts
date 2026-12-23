@@ -2,18 +2,18 @@ import type { AsyncIteratorOptions, CallOptions, Rejection, Result, Transport } 
 import type { serde_json, taba } from "#taba/index.js";
 import { overTransport } from "./wire.js";
 
-type Answer = taba.rpc.wire.Answer;
-type Value = serde_json.value.Value.Input;
+type Outcome = taba.rpc.wire.Outcome;
+type Value = serde_json.value.Value;
 
 /** TypeScript's half of a taba session. */
 export type Session = {
-  call: (name: string, request: Value, options?: CallOptions) => Promise<Answer>;
+  call: (name: string, json: string, options?: CallOptions) => Promise<Outcome>;
 
   asyncIterator: (
     name: string,
-    request: Value,
+    json: string,
     options: AsyncIteratorOptions,
-  ) => AsyncGenerator<Answer, void, undefined>;
+  ) => AsyncGenerator<Outcome, void, undefined>;
 };
 
 let current: Session | undefined;
@@ -39,7 +39,11 @@ export async function call<T, E = never>(
   request: Value,
   options?: CallOptions,
 ): Promise<Result<T, E>> {
-  return result(await until(options?.signal, () => session().call(name, request, options)));
+  return result(
+    await until(options?.signal, () =>
+      session().call(name, JSON.stringify(request ?? null), options),
+    ),
+  );
 }
 
 /** Iterates the procedure `name`'s replies. */
@@ -48,15 +52,15 @@ export async function* asyncIterator<T, E = never>(
   request: Value,
   options: AsyncIteratorOptions,
 ): AsyncGenerator<Result<T, E>, void, undefined> {
-  const answers = session().asyncIterator(name, request, options);
+  const outcomes = session().asyncIterator(name, JSON.stringify(request ?? null), options);
   try {
     for (;;) {
-      const next = await until(options.signal, () => answers.next());
+      const next = await until(options.signal, () => outcomes.next());
       if (next.done) return;
       yield result(next.value);
     }
   } finally {
-    void answers.return();
+    void outcomes.return();
   }
 }
 
@@ -74,7 +78,7 @@ function until<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promis
   }).finally(() => settled.abort());
 }
 
-function result<T, E>({ kind, value }: Answer): Result<T, E> {
+function result<T, E>({ kind, value }: Outcome): Result<T, E> {
   switch (kind) {
     case "Value":
       return { ok: true, value } as Result<T, E>;

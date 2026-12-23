@@ -14,7 +14,10 @@ use std::{
 };
 
 use serde::Deserialize;
-use taba::{__private::rpc::Message, rpc::Frame};
+use taba::{
+    __private::rpc::{Header, Message},
+    rpc::Answer,
+};
 use taba_build::{__private::RoundTrip, TypeScript};
 
 /// Where the rpc package's wire types go, from the repo root.
@@ -33,7 +36,7 @@ fn main() -> io::Result<()> {
     write(Path::new(ROUND_TRIPS), round_trips(cases.round_trips())?.as_bytes())?;
 
     // like an app would, formatted like the rest
-    let wire = TypeScript::new(WIRE).output::<Frame>().input::<Message>();
+    let wire = TypeScript::new(WIRE).output::<Answer>().input::<Message<Header>>();
     for client in [wire, game::client()] {
         client.transform(formatted).write().map_err(Error::other)?;
     }

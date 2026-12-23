@@ -5,10 +5,10 @@ use core::{fmt, future::ready};
 
 use futures_util::{FutureExt, Stream, StreamExt, stream};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::value::to_raw_value;
 
 use self::sealed::Erased;
-use super::wire::{Answer, Rejection};
+use super::wire::{Outcome, Rejection, Request};
 use crate::{AsyncIter, IntoReply, Once, Procedure, Procedures};
 
 /// A [`Router`] being assembled.
@@ -55,11 +55,8 @@ impl<S> Builder<S> {
         H::Return: Replies<<P::Output as IntoReply>::Reply, P::Error>,
         S2: Clone + Send + Sync + 'static,
     {
-        let parsed = move |request: &RawValue| match serde_json::from_str::<P>(request.get()) {
-            Ok(request) => Ok(handler.call(state.clone(), request)),
-            Err(error) => Err(Answer::invalid(error)),
-        };
-        let erased = H::Return::erase(parsed);
+        let start = move |request: Request| Ok(handler.call(state.clone(), request.parse()?));
+        let erased = H::Return::erase(start);
         self.names.entry(P::named().path()).or_default().handlers.push(erased);
         self
     }
@@ -145,19 +142,19 @@ impl Router {
     }
 
     /// Replies to a call.
-    pub(crate) async fn call(&self, name: &str, request: &RawValue) -> Answer {
+    pub(crate) async fn call(&self, name: &str, request: Request) -> Outcome {
         match self.handlers.get(name) {
             Some(Erased::Call(call)) => call(request).await,
             handler => unknown(name, handler),
         }
     }
 
-    /// Replies to an async iterator, an answer per item, until its handler's stream ends.
+    /// Replies to an async iterator, an outcome per item, until its handler's stream ends.
     pub(crate) fn async_iter(
         &self,
         name: &str,
-        request: &RawValue,
-    ) -> impl Stream<Item = Answer> + Send + use<> {
+        request: Request,
+    ) -> impl Stream<Item = Outcome> + Send + use<> {
         match self.handlers.get(name) {
             Some(Erased::AsyncIter(async_iter)) => async_iter(request),
             handler => stream::once(ready(unknown(name, handler))).boxed(),
@@ -173,7 +170,7 @@ impl Router {
 /// [Sealed](https://rust-lang.github.io/api-guidelines/future-proofing.html#sealed-traits-protect-against-downstream-implementations-c-sealed).
 pub trait Replies<R, E>: Sized {
     #[doc(hidden)]
-    fn erase(parsed: impl Fn(&RawValue) -> Result<Self, Answer> + Send + Sync + 'static) -> Erased;
+    fn erase(start: impl Fn(Request) -> Result<Self, Outcome> + Send + Sync + 'static) -> Erased;
 }
 
 impl<Fut, T, E> Replies<Once<T>, E> for Fut
@@ -182,9 +179,9 @@ where
     T: Serialize + 'static,
     E: Serialize + 'static,
 {
-    fn erase(parsed: impl Fn(&RawValue) -> Result<Fut, Answer> + Send + Sync + 'static) -> Erased {
-        Erased::Call(Box::new(move |request| match parsed(request) {
-            Ok(future) => future.map(reply).boxed(),
+    fn erase(start: impl Fn(Request) -> Result<Fut, Outcome> + Send + Sync + 'static) -> Erased {
+        Erased::Call(Box::new(move |request| match start(request) {
+            Ok(future) => future.map(outcome).boxed(),
             Err(reject) => ready(reject).boxed(),
         }))
     }
@@ -196,9 +193,9 @@ where
     T: Serialize + 'static,
     E: Serialize + 'static,
 {
-    fn erase(parsed: impl Fn(&RawValue) -> Result<St, Answer> + Send + Sync + 'static) -> Erased {
-        Erased::AsyncIter(Box::new(move |request| match parsed(request) {
-            Ok(stream) => stream.map(reply).boxed(),
+    fn erase(start: impl Fn(Request) -> Result<St, Outcome> + Send + Sync + 'static) -> Erased {
+        Erased::AsyncIter(Box::new(move |request| match start(request) {
+            Ok(stream) => stream.map(outcome).boxed(),
             Err(reject) => stream::once(ready(reject)).boxed(),
         }))
     }
@@ -213,18 +210,17 @@ mod sealed {
     use core::fmt;
 
     use futures_util::{future::BoxFuture, stream::BoxStream};
-    use serde_json::value::RawValue;
 
-    use crate::rpc::wire::Answer;
+    use crate::rpc::wire::{Outcome, Request};
 
     /// A handler and its state, ready for the router.
     pub enum Erased {
-        Call(OnRequest<BoxFuture<'static, Answer>>),
-        AsyncIter(OnRequest<BoxStream<'static, Answer>>),
+        Call(OnRequest<BoxFuture<'static, Outcome>>),
+        AsyncIter(OnRequest<BoxStream<'static, Outcome>>),
     }
 
-    /// Parses a request and starts its handler, so the reply borrows nothing.
-    type OnRequest<T> = Box<dyn Fn(&RawValue) -> T + Send + Sync>;
+    /// Parses a request and starts its handler.
+    type OnRequest<T> = Box<dyn Fn(Request) -> T + Send + Sync>;
 
     impl fmt::Debug for Erased {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -233,24 +229,24 @@ mod sealed {
     }
 }
 
-/// A handler's result as its answer, rejected when serde can't encode it.
-fn reply<T: Serialize, E: Serialize>(result: Result<T, E>) -> Answer {
+/// A handler's result as its outcome, rejected when serde can't encode it.
+fn outcome<T: Serialize, E: Serialize>(result: Result<T, E>) -> Outcome {
     let encoded = match result {
-        Ok(output) => to_raw_value(&output).map(Answer::Value),
-        Err(error) => to_raw_value(&error).map(Answer::Error),
+        Ok(output) => to_raw_value(&output).map(Outcome::Value),
+        Err(error) => to_raw_value(&error).map(Outcome::Error),
     };
-    encoded.unwrap_or_else(Answer::unencodable)
+    encoded.unwrap_or_else(Outcome::unencodable)
 }
 
 /// Rejects as [`Rejection::Unknown`].
-fn unknown(name: &str, handler: Option<&Erased>) -> Answer {
+fn unknown(name: &str, handler: Option<&Erased>) -> Outcome {
     let why = match handler {
         Some(Erased::Call(_)) => format!("`{name}` is a call"),
         Some(Erased::AsyncIter(_)) => format!("`{name}` is an async iterator"),
         None => format!("no handler for `{name}`"),
     };
 
-    Answer::Reject(Rejection::Unknown(why))
+    Outcome::Reject(Rejection::Unknown(why))
 }
 
 /// Failed to build a [`Router`].
@@ -288,10 +284,12 @@ mod tests {
     use std::{future::ready, prelude::rust_2024::*};
 
     use futures_util::{FutureExt, StreamExt, stream};
-    use serde_json::value::RawValue;
 
     use super::{Procedures, Router, State};
-    use crate::rpc::tests::{Buy, BuyError, Game, Generator, Hire, Ore, Sell};
+    use crate::rpc::{
+        tests::{Buy, BuyError, Game, Generator, Hire, Ore, Sell},
+        wire::Request,
+    };
 
     #[test]
     fn every_reply_kind() {
@@ -314,19 +312,21 @@ mod tests {
             ("taba::rpc::tests::Buy", r#"{"generator":"Drill"}"#),
             ("taba::rpc::tests::Buy", r#"{"generator":"Furnace"}"#),
             ("taba::rpc::tests::Buy", r#"{"generatr":"Drill"}"#),
+            ("taba::rpc::tests::Buy", "{"),
             ("taba::rpc::tests::Sell", "null"),
             ("taba::rpc::tests::Hire", "null"),
             ("taba::rpc::tests::Ore", "null"),
         ];
         let replies = calls.map(|(name, request)| {
-            let request = RawValue::from_string(request.into()).unwrap();
-            let reply = router.call(name, &request).now_or_never().unwrap();
+            let request = Request::new(request);
+            let reply = router.call(name, request).now_or_never().unwrap();
             serde_json::to_string(&reply).unwrap()
         });
         insta::assert_snapshot!(replies.join("\n"), @r#"
         {"kind":"Value","value":3}
         {"kind":"Error","value":{"CantAfford":{"missing":30}}}
         {"kind":"Reject","value":{"kind":"Invalid","value":"missing field `generator` at line 1 column 20"}}
+        {"kind":"Reject","value":{"kind":"Invalid","value":"EOF while parsing an object at line 1 column 1"}}
         {"kind":"Value","value":9}
         {"kind":"Reject","value":{"kind":"Unknown","value":"no handler for `taba::rpc::tests::Hire`"}}
         {"kind":"Reject","value":{"kind":"Unknown","value":"`taba::rpc::tests::Ore` is an async iterator"}}
@@ -337,13 +337,13 @@ mod tests {
             ("taba::rpc::tests::Ore", "7"),
             ("taba::rpc::tests::Buy", r#"{"generator":"Drill"}"#),
         ];
-        let answers = async_iters.map(|(name, request)| {
-            let request = RawValue::from_string(request.into()).unwrap();
-            let stream = router.async_iter(name, &request);
-            let answers: Vec<_> = stream.collect().now_or_never().unwrap();
-            serde_json::to_string(&answers).unwrap()
+        let outcomes = async_iters.map(|(name, request)| {
+            let request = Request::new(request);
+            let stream = router.async_iter(name, request);
+            let outcomes: Vec<_> = stream.collect().now_or_never().unwrap();
+            serde_json::to_string(&outcomes).unwrap()
         });
-        insta::assert_snapshot!(answers.join("\n"), @r#"
+        insta::assert_snapshot!(outcomes.join("\n"), @r#"
         [{"kind":"Value","value":3},{"kind":"Value","value":6}]
         [{"kind":"Reject","value":{"kind":"Invalid","value":"invalid type: integer `7`, expected unit struct Ore at line 1 column 1"}}]
         [{"kind":"Reject","value":{"kind":"Unknown","value":"`taba::rpc::tests::Buy` is a call"}}]

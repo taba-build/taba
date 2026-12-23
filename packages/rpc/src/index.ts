@@ -29,6 +29,6 @@ export interface AsyncIteratorOptions {
 export interface Transport {
   connect(): Promise<{
     send(body: Uint8Array<ArrayBuffer>): Promise<unknown>;
-    poll(): Promise<taba.rpc.wire.Frame>;
+    poll(): Promise<taba.rpc.wire.Answer>;
   }>;
 }

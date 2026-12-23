@@ -11,10 +11,10 @@ pub use self::{
     error::Error,
     router::{BuildError, Builder, Handler, Replies, Router, State},
     session::Session,
-    wire::{Frame, Messages},
+    wire::{Answer, Messages},
 };
 
 #[doc(hidden)]
 pub mod __private {
-    pub use super::wire::{Answer, Message, Rejection, SafeInteger};
+    pub use super::wire::{Header, Message, Outcome, Rejection, SafeInteger};
 }

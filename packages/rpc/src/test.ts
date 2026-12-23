@@ -2,7 +2,7 @@ import type { CallOptions, Result } from "./index.js";
 import { install } from "./session.js";
 import type { serde_json, taba } from "#taba/index.js";
 
-type Answer = taba.rpc.wire.Answer;
+type Outcome = taba.rpc.wire.Outcome;
 type Value = serde_json.value.Value;
 type Handler = (request: Value, options?: CallOptions) => unknown;
 
@@ -35,7 +35,7 @@ export function mockingWith<P extends Procedures>(runner: Runner, procedures: P)
   }
 
   /** Rust's rejection, failing the test with `error` unless {@link panic} threw it. */
-  function rejected(kind: "Unknown" | "Panic", error: unknown): Answer {
+  function rejected(kind: "Unknown" | "Panic", error: unknown): Outcome {
     if (!(error instanceof Panic)) {
       runner.finally(() => {
         throw error;
@@ -47,31 +47,31 @@ export function mockingWith<P extends Procedures>(runner: Runner, procedures: P)
   }
 
   install({
-    async call(name, request, options) {
+    async call(name, json, options) {
       const handle = currentHandlers().get(name);
       if (!handle) return rejected("Unknown", new Error(`no handler for \`${name}\``));
-      const sent = json(request);
+      const request = JSON.parse(json);
 
       try {
-        return answer((await handle(sent, options)) as Result<unknown, unknown>);
+        return outcome((await handle(request, options)) as Result<unknown, unknown>);
       } catch (error) {
         if (options?.signal?.aborted) throw error;
         return rejected("Panic", error);
       }
     },
 
-    async *asyncIterator(name, request, options) {
+    async *asyncIterator(name, json, options) {
       const handle = currentHandlers().get(name);
       if (!handle) {
         yield rejected("Unknown", new Error(`no handler for \`${name}\``));
         return;
       }
 
-      const sent = json(request);
+      const request = JSON.parse(json);
       try {
-        const replies = handle(sent, options) as AsyncIterable<Result<unknown, unknown>>;
+        const replies = handle(request, options) as AsyncIterable<Result<unknown, unknown>>;
         for await (const reply of replies) {
-          yield answer(reply);
+          yield outcome(reply);
           if (!reply.ok) return;
         }
       } catch (error) {
@@ -135,7 +135,7 @@ export function err<E>(error: E): { ok: false; error: E } {
   return { ok: false, error };
 }
 
-function answer(reply: Result<unknown, unknown>): Answer {
+function outcome(reply: Result<unknown, unknown>): Outcome {
   return reply.ok
     ? { kind: "Value", value: json(reply.value) }
     : { kind: "Error", value: json(reply.error) };
