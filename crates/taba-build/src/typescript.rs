@@ -108,8 +108,10 @@ impl Declarations {
 
             // purposefully exhaustive
             Shape::Boolean
-            | Shape::Number
+            | Shape::Integer
             | Shape::BigInt
+            | Shape::Float
+            | Shape::Number
             | Shape::String
             | Shape::Null
             | Shape::Never
@@ -246,7 +248,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         let ts = self.file.ts;
         match shape {
             Shape::Boolean => ts.boolean(),
-            Shape::Number | Shape::BigInt => ts.number(),
+            Shape::Integer | Shape::BigInt | Shape::Float | Shape::Number => ts.number(),
             Shape::AllowPrecisionLoss(shape) => self.ty(shape),
             Shape::String => ts.string(),
             Shape::Null => ts.null(),

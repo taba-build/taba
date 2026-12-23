@@ -36,11 +36,23 @@ pub enum Shape {
     /// `boolean`.
     Boolean,
 
-    /// `number`.
-    Number,
+    /// An integer that `number` holds exactly.
+    ///
+    /// A `u32` never goes past [`Number.MAX_SAFE_INTEGER`], but a `u64` can.
+    ///
+    /// [`Number.MAX_SAFE_INTEGER`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER
+    Integer,
 
     /// An integer that needs a `bigint` to stay exact.
     BigInt,
+
+    /// A float, which can be `-0`.
+    ///
+    /// `JSON.stringify` writes `-0` as `0`, which loses the sign.
+    Float,
+
+    /// Any JSON number, integer or float.
+    Number,
 
     /// A field or type with `#[taba(allow_precision_loss)]`.
     ///
@@ -120,6 +132,8 @@ impl Shape {
 
             // purposefully exhaustive
             Shape::Boolean
+            | Shape::Integer
+            | Shape::Float
             | Shape::Number
             | Shape::AllowPrecisionLoss(_)
             | Shape::String
@@ -332,7 +346,7 @@ macro_rules! both {
 }
 
 both!(Shape::Boolean, bool);
-both!(Shape::Number, u8, u16, u32, i8, i16, i32);
+both!(Shape::Integer, u8, u16, u32, i8, i16, i32);
 both!(Shape::BigInt, u64, usize, i64, isize);
 both!(Shape::String, String, char);
 both!(Shape::Null, ());
@@ -341,11 +355,11 @@ macro_rules! float {
     ($($ty:ty),+) => {$(
         /// Nullable because JSON doesn't represent `NaN` or infinity.
         impl Output for $ty {
-            const __SHAPE: Shape = Shape::Union(&[Shape::Number, Shape::Null]);
+            const __SHAPE: Shape = Shape::Union(&[Shape::Float, Shape::Null]);
         }
 
         impl Input for $ty {
-            const __SHAPE: Shape = Shape::Number;
+            const __SHAPE: Shape = Shape::Float;
         }
     )+};
 }

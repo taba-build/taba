@@ -49,11 +49,11 @@ impl<'de> Deserialize<'de> for SafeInteger {
 }
 
 impl Output for SafeInteger {
-    const __SHAPE: Shape = Shape::Number;
+    const __SHAPE: Shape = Shape::Integer;
 }
 
 impl Input for SafeInteger {
-    const __SHAPE: Shape = Shape::Number;
+    const __SHAPE: Shape = Shape::Integer;
 }
 
 /// What TypeScript sends.
