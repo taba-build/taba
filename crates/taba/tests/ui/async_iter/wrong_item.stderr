@@ -8,7 +8,7 @@ error[E0271]: type mismatch resolving `<impl Stream<Item = Result<String, Never>
    |
    = note: expected enum `Result<u32, Never>`
               found enum `Result<String, Never>`
-   = note: required for `impl Stream<Item = Result<String, Never>>` to implement `Replies<AsyncIter<u32>, Never>`
+   = note: required for `impl Stream<Item = Result<String, taba::Never>>` to implement `Replies<AsyncIter<u32>, taba::Never>`
 note: required by a bound in `taba::rpc::Builder::<S>::handle`
   --> src/rpc/router.rs
    |
