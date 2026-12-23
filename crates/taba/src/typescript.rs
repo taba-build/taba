@@ -20,13 +20,13 @@ use alloc::{
     string::String,
     vec::Vec,
 };
-use core::{fmt::Debug, hash::Hash, marker::PhantomData, panic::Location};
+use core::{fmt::Debug, hash::Hash, marker::PhantomData};
 
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        Direction, HoldsBigInt, Input, Lossless, Named, Object, Optionality, Output, Parameter,
-        Placeholder, Property, Request, Rest, Shape, Variant,
+        Direction, HoldsBigInt, Input, Location, Lossless, Named, Object, Optionality, Output,
+        Parameter, Placeholder, Property, Request, Rest, Shape, Variant,
     };
 }
 
@@ -198,7 +198,7 @@ pub struct Variant {
     pub name: &'static str,
 
     /// The variant's name in the Rust source.
-    pub location: &'static Location<'static>,
+    pub location: Option<Location>,
 
     /// The other keys, e.g. `title` in `{ kind: "Added", title: "buy milk" }`.
     pub object: Object,
@@ -230,13 +230,34 @@ pub struct Property {
     pub key: &'static str,
 
     /// The field's name in the Rust source, or its variant's or struct's for a key serde adds.
-    pub location: &'static Location<'static>,
+    pub location: Option<Location>,
 
     /// Whether the key may be missing.
     pub optionality: Optionality,
 
     /// The value's shape.
     pub shape: Shape,
+}
+
+/// Where a name is in its crate, for go-to-definition.
+///
+/// [`core::panic::Location`] can hold an absolute path, which changes between machines.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Location {
+    /// Its crate's name in `cargo metadata`, which finds its directory.
+    pub package: &'static str,
+
+    /// A build can have two versions of the same crate.
+    pub version: &'static str,
+
+    /// From the crate's directory, like `src/lib.rs`.
+    pub file: &'static str,
+
+    /// 1-based.
+    pub line: u32,
+
+    /// 1-based, in characters.
+    pub column: u32,
 }
 
 /// Whether an [`Object`]'s key may be missing.
@@ -260,8 +281,8 @@ pub struct Named {
     /// Which derive built it.
     pub direction: Direction,
 
-    /// Its name in the Rust source, or `None` for a type taba describes itself.
-    pub location: Option<&'static Location<'static>>,
+    /// Its name in the Rust source, or `None` for a type from taba or another crate's macro.
+    pub location: Option<Location>,
 
     /// Its module, from [`module_path!`].
     pub module_path: &'static str,

@@ -4370,6 +4370,7 @@ version = "0.0.2"
 dependencies = [
  "build-intent",
  "insta",
+ "serde",
  "serde_core",
  "serde_json",
  "sugar_path",

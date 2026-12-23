@@ -6,7 +6,9 @@ use std::{
     process::Command,
 };
 
+use serde::Deserialize;
 use sugar_path::SugarPath;
+use taba::__private::typescript::Location;
 
 use super::{FILE_DECLARATIONS, FILE_MAP, MARKER, TypeScript, WriteError, file::File, map};
 
@@ -15,7 +17,7 @@ impl TypeScript {
     pub(super) fn finished(
         &mut self,
         files: Vec<(PathBuf, File)>,
-        root: &Path,
+        packages: &[Package],
     ) -> Result<Vec<(PathBuf, String)>, WriteError> {
         let mut finished = Vec::new();
         for (path, file) in files {
@@ -28,7 +30,7 @@ impl TypeScript {
             if let File::Declarations { origins, .. } = file {
                 let mut dir = path::absolute(&path).map_err(WriteError::pathed(&path))?;
                 dir.pop();
-                let source = |file: &str| source(root, &dir, file);
+                let source = |at| source(packages, &dir, at);
                 let map = map::map(FILE_DECLARATIONS, &text, &origins, source);
                 finished.push((path.with_file_name(FILE_MAP), map));
             }
@@ -39,30 +41,47 @@ impl TypeScript {
     }
 }
 
-/// The root of the workspace the app builds in, where a relative [`Location::file`] starts.
-///
-/// `cargo run` and `cargo test` set `CARGO` and `CARGO_MANIFEST_DIR` for the process they start.
-///
-/// [`Location::file`]: std::panic::Location::file
-pub(super) fn workspace() -> Result<PathBuf, WriteError> {
+/// A crate in `cargo metadata`.
+#[derive(Deserialize)]
+pub(super) struct Package {
+    name: String,
+    version: String,
+    manifest_path: PathBuf,
+}
+
+/// Where each crate's source is, which a [`Location`] leaves out.
+pub(super) fn packages() -> io::Result<Vec<Package>> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        packages: Vec<Package>,
+    }
+
+    // without the filter, cargo downloads other platforms' crates too
+    let metadata = cargo(&["metadata", "--format-version=1", "--filter-platform=host-tuple"])?;
+    let metadata: Metadata = serde_json::from_slice(&metadata)?;
+    Ok(metadata.packages)
+}
+
+/// What `cargo` prints for `args`, run on the app's own manifest.
+fn cargo(args: &[&str]) -> io::Result<Vec<u8>> {
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    cargo.args(["locate-project", "--workspace", "--message-format", "plain"]);
+    cargo.args(args);
     if let Some(dir) = env::var_os("CARGO_MANIFEST_DIR") {
         cargo.arg("--manifest-path").arg(Path::new(&dir).join("Cargo.toml"));
     }
-    let output = cargo.output().map_err(WriteError::workspace)?;
+
+    let output = cargo.output()?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
-        return Err(WriteError::workspace(io::Error::other(error.trim())));
+        return Err(io::Error::other(error.trim()));
     }
-    // cargo refuses a path it can't print as Unicode
-    let mut root = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim_end());
-    root.pop();
-    Ok(root)
+
+    Ok(output.stdout)
 }
 
-/// `file`, as a declaration map in the absolute `dir` names it.
-fn source(root: &Path, dir: &Path, file: &str) -> String {
-    // `join` keeps a file that's already absolute, like one outside the workspace
-    root.join(file).relative(dir).to_slash_lossy().into_owned()
+/// `at`'s file, as a declaration map in the absolute `dir` names it.
+fn source(packages: &[Package], dir: &Path, at: Location) -> Option<String> {
+    let package = packages.iter().find(|it| it.name == at.package && it.version == at.version)?;
+    let file = package.manifest_path.parent()?.join(at.file);
+    Some(file.relative(dir).to_slash_lossy().into_owned())
 }

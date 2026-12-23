@@ -80,7 +80,7 @@
 //! [field]: https://serde.rs/field-attrs.html
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-use std::{mem, ptr};
+use std::{env, fs, mem, ptr};
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
@@ -646,7 +646,7 @@ impl<'a> Expander<'a> {
                         parameters: &[#(#names),*],
                         docs: #docs,
                         direction: #direction,
-                        location: ::core::option::Option::Some(#location),
+                        location: #location,
                         shape: #shape,
                     }
                 }
@@ -1101,9 +1101,38 @@ fn required(key: &str, span: Span, shape: Tokens) -> Tokens {
     }
 }
 
-/// `Location::caller()` at `span`, rather than the derive attribute above it.
+/// Where `span` is in its crate.
+///
+/// `None` if another crate's macro wrote it, since the source is over there.
 fn location(span: Span) -> Tokens {
-    quote_spanned!(span=> ::core::panic::Location::caller())
+    let Some(file) = file_in_crate(span) else {
+        return quote!(::core::option::Option::None);
+    };
+
+    let span = span.unwrap().start();
+    let (line, column) = (span.line() as u32, span.column() as u32);
+    quote! {
+        ::core::option::Option::Some(_taba::Location {
+            package: ::core::env!("CARGO_PKG_NAME"),
+            version: ::core::env!("CARGO_PKG_VERSION"),
+            file: #file,
+            line: #line,
+            column: #column,
+        })
+    }
+}
+
+fn file_in_crate(span: Span) -> Option<String> {
+    let file = span.unwrap().local_file()?;
+    let dir = env::var_os("CARGO_MANIFEST_DIR")?;
+
+    // canonicalize to handle symlinks
+    let file = fs::canonicalize(file).ok()?;
+    let dir = fs::canonicalize(dir).ok()?;
+    let file = file.strip_prefix(dir).ok()?;
+
+    let segments: Option<Vec<_>> = file.iter().map(|segment| segment.to_str()).collect();
+    Some(segments?.join("/"))
 }
 
 fn object(keys: Tokens) -> Tokens {

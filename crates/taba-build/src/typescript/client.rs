@@ -146,7 +146,7 @@ impl TypeScript {
     ///
     /// Every procedure and file taba won't write, before it writes any, or a file it can't write.
     pub fn write(mut self) -> Result<(), WriteError> {
-        let root = print::workspace()?;
+        let packages = print::packages().map_err(WriteError::metadata)?;
         let mut refusals = BTreeSet::new();
         let allocator = Allocator::default();
         let files = self.files(Ts::new(&allocator), &mut refusals);
@@ -155,7 +155,7 @@ impl TypeScript {
             return Err(WriteError::refused(refusals));
         }
 
-        for (path, text) in self.finished(files, &root)? {
+        for (path, text) in self.finished(files, &packages)? {
             write(&path, &text)?;
         }
 

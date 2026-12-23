@@ -5,11 +5,10 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
-    panic::Location,
 };
 
 use taba::__private::typescript::{
-    Direction, Named, Object, Optionality, Property, Rest, Shape, Variant,
+    Direction, Location, Named, Object, Optionality, Property, Rest, Shape, Variant,
 };
 use taba_rolldown::oxc::{
     ast::ast::{Program, Statement, TSSignature, TSType},
@@ -28,10 +27,10 @@ type Origins = BTreeMap<Vec<String>, Origin>;
 
 /// Where a declaration's name and keys are in the Rust source.
 struct Origin {
-    name: &'static Location<'static>,
+    name: Location,
 
     /// One per property key, in print order.
-    keys: Vec<&'static Location<'static>>,
+    keys: Vec<Option<Location>>,
 }
 
 /// The member of an input's namespace that declares it, like `Foo.Input`.
@@ -221,7 +220,7 @@ impl<'a> Printer<'a> {
     /// Adds the declaration at `path` and its `keys` as `named`'s.
     ///
     /// An output's alias and its input's namespace share a path, which TypeScript merges.
-    fn origin(&mut self, path: &[&str], named: &Named, keys: Vec<&'static Location<'static>>) {
+    fn origin(&mut self, path: &[&str], named: &Named, keys: Vec<Option<Location>>) {
         let Some(name) = named.location else { return };
         let path = path.iter().map(|&segment| segment.to_owned()).collect();
         self.origins.entry(path).or_insert(Origin { name, keys: Vec::new() }).keys.extend(keys);
@@ -234,7 +233,7 @@ struct Declaring<'p, 'a> {
     named: &'p Named,
 
     /// Its [`Origin::keys`].
-    keys: Vec<&'static Location<'static>>,
+    keys: Vec<Option<Location>>,
 }
 
 impl<'p, 'a> Declaring<'p, 'a> {

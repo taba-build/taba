@@ -24,18 +24,21 @@ bundle = [
   "dep:tokio",
 ]
 typescript = [
+  "dep:serde",
+  "dep:serde_json",
   "dep:sugar_path",
   "dep:taba",
   "dep:taba-rolldown",
   "taba-rolldown/oxc",
   "taba-rolldown/oxc_sourcemap",
 ]
-test = ["typescript", "dep:serde_core", "dep:serde_json", "serde_json/preserve_order"]
+test = ["typescript", "dep:serde_core", "serde_json/preserve_order"]
 
 [dependencies]
 build-intent = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["alloc", "derive"] }
 serde_core = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true, features = ["alloc"] }
+serde_json = { workspace = true, optional = true, features = ["std"] }
 sugar_path = { workspace = true, optional = true }
 taba = { workspace = true, optional = true }
 taba-rolldown = { workspace = true, optional = true }

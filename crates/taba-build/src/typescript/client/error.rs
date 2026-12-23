@@ -11,7 +11,7 @@ enum Kind {
     Refused(BTreeSet<Refusal>),
     Io { path: PathBuf, error: io::Error },
     Transform { path: PathBuf, error: io::Error },
-    Workspace(io::Error),
+    Metadata(io::Error),
 }
 
 impl WriteError {
@@ -31,8 +31,8 @@ impl WriteError {
         Self(Kind::Transform { path: path.into(), error })
     }
 
-    pub(super) fn workspace(error: io::Error) -> Self {
-        Self(Kind::Workspace(error))
+    pub(super) fn metadata(error: io::Error) -> Self {
+        Self(Kind::Metadata(error))
     }
 }
 
@@ -49,7 +49,7 @@ impl fmt::Display for WriteError {
             Kind::Transform { path, error } => {
                 write!(f, "failed client transform of {}: {error}", path.display())
             }
-            Kind::Workspace(error) => write!(f, "failed workspace lookup for the client: {error}"),
+            Kind::Metadata(error) => write!(f, "failed cargo metadata for the client: {error}"),
         }
     }
 }

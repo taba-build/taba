@@ -1,7 +1,8 @@
 //! A declarations file's map back to the Rust behind each name, for an editor's go to definition.
 
-use std::{collections::BTreeMap, panic::Location, slice};
+use std::{collections::BTreeMap, slice};
 
+use taba::__private::typescript::Location;
 use taba_rolldown::{
     oxc::{
         allocator::Allocator,
@@ -26,7 +27,7 @@ pub(super) fn map(
     file: &str,
     text: &str,
     origins: &Origins,
-    source: impl Fn(&str) -> String,
+    source: impl Fn(Location) -> Option<String>,
 ) -> String {
     let allocator = Allocator::default();
     let program = Parser::new(&allocator, text, SourceType::d_ts()).parse().program;
@@ -39,17 +40,17 @@ pub(super) fn map(
     };
     tokens.visit_program(&program);
 
-    let locations = tokens.boundaries.values().flatten();
-    let sources: BTreeMap<_, _> = locations.map(|at| (at.file(), source(at.file()))).collect();
+    let target = |at: &Option<Location>| at.and_then(|at| Some((at, source(at)?)));
+    let targets: Vec<_> = tokens.boundaries.values().map(target).collect();
     let positions = positions(text, tokens.boundaries.keys().copied());
 
     let mut builder = SourceMapBuilder::default();
     builder.set_file(file);
-    for ((line, column), location) in positions.zip(tokens.boundaries.values()) {
-        match location {
-            Some(at) => {
-                let id = builder.add_source_and_content(&sources[at.file()], "");
-                builder.add_token(line, column, at.line() - 1, at.column() - 1, Some(id), None);
+    for ((line, column), target) in positions.zip(&targets) {
+        match target {
+            Some((at, source)) => {
+                let id = builder.add_source_and_content(source, "");
+                builder.add_token(line, column, at.line - 1, at.column - 1, Some(id), None);
             }
             None => builder.add_token(line, column, 0, 0, None, None),
         }
@@ -70,12 +71,12 @@ struct Tokens<'a> {
     statement: Option<u32>,
 
     /// The current declaration's keys still to come.
-    keys: slice::Iter<'a, &'static Location<'static>>,
+    keys: slice::Iter<'a, Option<Location>>,
 
     /// Where each node starts and ends, and where in Rust a declaration or key maps one to.
     ///
     /// TypeScript reads a position with no token as the next token's, so every boundary gets one.
-    boundaries: BTreeMap<u32, Option<&'static Location<'static>>>,
+    boundaries: BTreeMap<u32, Option<Location>>,
 }
 
 impl<'a> Tokens<'a> {
@@ -116,7 +117,7 @@ impl<'a> Visit<'a> for Tokens<'a> {
 
     fn visit_ts_property_signature(&mut self, it: &TSPropertySignature<'a>) {
         if let Some(&at) = self.keys.next() {
-            self.boundaries.insert(it.key.span().start, Some(at));
+            self.boundaries.insert(it.key.span().start, at);
         }
         walk::walk_ts_property_signature(self, it);
     }
@@ -153,8 +154,7 @@ fn positions(text: &str, offsets: impl Iterator<Item = u32>) -> impl Iterator<It
 
 #[cfg(test)]
 mod tests {
-    use std::panic::Location;
-
+    use taba::__private::typescript::Location;
     use taba_rolldown::oxc_sourcemap::OwnedSourceMap;
 
     use super::map;
@@ -162,16 +162,17 @@ mod tests {
 
     #[test]
     fn each_declared_name_maps_to_its_origin_however_it_prints() {
-        let cart = Location::caller();
-        let buy = Location::caller();
-        let items = Location::caller();
-        let load = Location::caller();
-        let by = Location::caller();
-        let who = Location::caller();
+        let [cart, buy, items, load, by, who] = [1, 2, 3, 4, 5, 6].map(|line| Location {
+            package: "shop",
+            version: "0.1.0",
+            file: "src/lib.rs",
+            line,
+            column: 1,
+        });
         let origins = [
-            ("crate.Cart", Origin { name: cart, keys: vec![items] }),
+            ("crate.Cart", Origin { name: cart, keys: vec![Some(items)] }),
             ("crate.Buy", Origin { name: buy, keys: vec![] }),
-            ("crate.Buy.Input", Origin { name: buy, keys: vec![load, by, who] }),
+            ("crate.Buy.Input", Origin { name: buy, keys: vec![Some(load), Some(by), Some(who)] }),
             ("buy", Origin { name: buy, keys: vec![] }),
         ];
         let origins: Origins = origins
@@ -192,7 +193,7 @@ mod tests {
             \x20 request: crate.Buy.Input,\n\
             \x20 options?: { signal?: AbortSignal },\n\
             ): Promise<crate.Cart<string>>;\n";
-        let json = map("index.d.ts", text, &origins, |file| format!("../{file}"));
+        let json = map("index.d.ts", text, &origins, |at| Some(format!("../{}", at.file)));
         let map = OwnedSourceMap::from_json_string(&json).unwrap();
         let mut lines: Vec<_> = text.split(['\n', '\u{2028}']).map(str::to_owned).collect();
         let tokens: Vec<_> = map.get_tokens().collect();
@@ -209,7 +210,7 @@ mod tests {
                 ];
                 let found = locations
                     .into_iter()
-                    .find(|(_, location)| (location.line(), location.column()) == at);
+                    .find(|(_, location)| (location.line, location.column) == at);
                 found.map_or("[elsewhere]", |(name, _)| name)
             });
             let line = &mut lines[token.get_dst_line() as usize];
