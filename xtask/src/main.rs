@@ -121,7 +121,9 @@ fn lint() -> io::Result<()> {
 fn test() -> io::Result<()> {
     let mut test = Command::new("cargo");
     test.args(["test", "--workspace", "--all-features", "--locked"]);
-    run(test)
+    run(test)?;
+
+    pnpm::run("test", &[])
 }
 
 fn generate() -> io::Result<()> {
