@@ -77,7 +77,7 @@ pub enum Shape {
     /// A fixed-length array.
     Tuple(&'static [Shape]),
 
-    /// An object with any string keys.
+    /// An object with any string keys, e.g. TypeScript's `Record<string, number>`.
     Record(&'static Shape),
 
     /// An object with fixed keys.
