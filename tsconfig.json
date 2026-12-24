@@ -1,5 +1,19 @@
 {
-  "files": [/* check only the references */],
+  "compilerOptions": {
+    // node runs our scripts by only stripping types
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+
+    // catch more mistakes
+    "noImplicitReturns": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true
+  },
+  "files": [/* only references */],
   "references": [
     { "path": "packages/rpc" },
     { "path": "crates/taba-build" },
