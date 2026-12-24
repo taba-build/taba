@@ -1,6 +1,6 @@
 # Enums
 
-A serde enum is a union TypeScript can narrow:
+A Serde enum is a union TypeScript can narrow:
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,6 @@ function describe(change: app.Change): string {
 }
 ```
 
-TypeScript sees the other [enum representations] as serde writes them too.
+TypeScript sees the other [enum representations] as Serde writes them too.
 
 [enum representations]: https://serde.rs/enum-representations.html

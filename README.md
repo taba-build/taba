@@ -2,9 +2,9 @@
 
 <!-- ANCHOR: pitch -->
 
-Taba brings your [serde] types to TypeScript as [`serde_json`] reads and writes them.
+Taba brings your [Serde] types to TypeScript as [`serde_json`] reads and writes them.
 
-[serde]: https://serde.rs/
+[Serde]: https://serde.rs/
 [`serde_json`]: https://docs.rs/serde_json
 
 <!-- ANCHOR_END: pitch -->

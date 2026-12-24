@@ -1,11 +1,11 @@
 # Other crates' types
 
 Rust's [orphan rule] keeps you from deriving Taba's traits on another crate's type, just like
-serde's. Describe its JSON in your crate instead.
+Serde's. Describe its JSON in your crate instead.
 
 ## Copy the definition
 
-Taba leans on serde's [remote] derive. Say `other_crate` has a `Duration`:
+Taba leans on Serde's [remote] derive. Say `other_crate` has a `Duration`:
 
 ```rust
 pub struct Duration {
@@ -36,7 +36,7 @@ struct Process {
 }
 ```
 
-Notably, that only used `serde` attributes, and serde gives a compile error on mismatched fields.
+Notably, that only used `serde` attributes, and Serde gives a compile error on mismatched fields.
 The TypeScript:
 
 ```ts
@@ -50,7 +50,7 @@ const process: app.Process = {
 
 ## Name a type with the same JSON
 
-`#[taba(with = "...")]` describes a field as another type that serde treats the same way. `uuid`
+`#[taba(with = "...")]` describes a field as another type that Serde treats the same way. `uuid`
 already writes a `Uuid` as a string, so `String` fits:
 
 ```rust

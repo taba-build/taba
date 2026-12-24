@@ -2,10 +2,10 @@
 
 {{#include ../../README.md:pitch}}
 
-It parses serde attributes with serde's own parser. TypeScript names each type by its Rust path, so
+It parses Serde attributes with Serde's own parser. TypeScript names each type by its Rust path, so
 `app::Todo` is `app.Todo` and `serde_json::value::Value` is `serde_json.value.Value`.
 
-A serde type, as TypeScript sees it:
+A Serde type, as TypeScript sees it:
 
 ```rust
 use serde::{Deserialize, Serialize};

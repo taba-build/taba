@@ -10,7 +10,7 @@ taba's own RPC. The types describe it wherever it comes from.
 
 ### Why does every type have an `Input`?
 
-serde reads a type differently than it writes it:
+Serde reads a type differently than it writes it:
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ struct Todo {
 `done: boolean` makes you send a field Rust doesn't need, and `done?: boolean` makes you check a
 field Rust always sends. So `Todo` is what Rust writes, and `Todo.Input` is what it reads.
 
-The derives read your serde attributes with serde's own parser, so TypeScript sees them the way
+The derives read your Serde attributes with Serde's own parser, so TypeScript sees them the way
 `serde_json` does.
 
 ### Can TypeScript send back what Rust sent?
@@ -37,7 +37,7 @@ The derives read your serde attributes with serde's own parser, so TypeScript se
 Yes. A plain `JSON.parse` rounds a `u64` id past 2<sup>53</sup>, and `JSON.stringify` writes `-0.0`
 as `0`. Taba's TypeScript sends both back the way Rust wrote them.
 
-Taba keeps serde's own limits as they are. An untagged enum still reads as its first matching
+Taba keeps Serde's own limits as they are. An untagged enum still reads as its first matching
 variant, from TypeScript or from Rust.
 
 ### Why are the names so long?
@@ -81,7 +81,7 @@ Go-to-definition on `addTodo` lands on `AddTodo` in your Rust.
 ### Why is a procedure a type?
 
 Newtypes are one of Rust's simplest strengths, and a procedure plays to them. Its request is a type
-serde reads like any other, and its handler is an ordinary async function that [destructures] it:
+Serde reads like any other, and its handler is an ordinary async function that [destructures] it:
 
 ```rust
 use serde::Deserialize;
@@ -100,7 +100,7 @@ async fn add_todo(AddTodo(todo): AddTodo) -> Result<Todo, Never> {
 }
 ```
 
-Taba's macros are just two derives. `Output` goes beside serde's `Serialize`, and `Input` beside
+Taba's macros are just two derives. `Output` goes beside Serde's `Serialize`, and `Input` beside
 `Deserialize`.
 
 ### Why does TypeScript call `connect`?
