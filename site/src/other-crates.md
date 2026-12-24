@@ -1,54 +1,54 @@
 # Other crates' types
 
-Your procedures can take and return types from crates that know nothing of Taba. Only the crate that
-defines a type can derive Taba's traits on it, so your crate describes it another way.
+Rust's [orphan rule] keeps you from deriving Taba's traits on another crate's type, just like
+serde's. Describe its JSON in your crate instead.
 
-## Derived serde impls
+## Copy the definition
 
-Say the `recur` crate (made up) works out when a todo comes back:
+Taba leans on serde's [remote] derive. Say `other_crate` has a `Duration`:
 
 ```rust
-use serde::{Deserialize, Serialize};
-
-#[derive(Serialize, Deserialize)]
-pub enum Repeat {
-    Daily,
-    Weekly,
-    Every { days: u16 },
+pub struct Duration {
+    pub secs: u32,
+    pub nanos: u32,
 }
 ```
 
-Your crate mirrors `Repeat` with serde's [remote] derive, and a field names the mirror in serde's
-`with`:
+Copy it into your crate and name the copy in the field's `with`:
 
 ```rust
 use serde::{Deserialize, Serialize};
 use taba::{Input, Output};
 
 #[derive(Serialize, Deserialize, Output, Input)]
-#[serde(remote = "recur::Repeat")]
-enum Repeat {
-    Daily,
-    Weekly,
-    Every { days: u16 },
+#[serde(remote = "other_crate::Duration")]
+struct Duration {
+    secs: u32,
+    nanos: u32,
 }
 
 #[derive(Serialize, Deserialize, Output, Input)]
-struct Todo {
-    title: String,
+struct Process {
+    command_line: String,
 
-    #[serde(with = "Repeat")]
-    repeat: recur::Repeat,
+    #[serde(with = "Duration")]
+    wall_time: other_crate::Duration,
 }
 ```
+
+Notably, that only used `serde` attributes, and serde gives a compile error on mismatched fields.
+The TypeScript:
 
 ```ts
 import type { app } from "./bindings";
 
-const todo: app.Todo = { title: "water plants", repeat: { Every: { days: 3 } } };
+const process: app.Process = {
+  command_line: "cargo test",
+  wall_time: { secs: 42, nanos: 0 },
+};
 ```
 
-## Hand-written serde impls
+## Name a type with the same JSON
 
 `#[taba(with = "...")]` describes a field as another type that serde treats the same way. `uuid`
 already writes a `Uuid` as a string, so `String` fits:
@@ -63,4 +63,7 @@ struct Todo {
 }
 ```
 
+Nothing checks that the JSON matches, so use `remote` when you can.
+
+[orphan rule]: https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
 [remote]: https://serde.rs/remote-derive.html
