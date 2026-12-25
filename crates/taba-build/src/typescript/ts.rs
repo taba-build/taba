@@ -33,11 +33,11 @@ use taba_rolldown::oxc::{
 ///
 /// A name taba can refuse goes through [`new`](Self::new), and tsc checks the rest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Ident(pub(super) &'static str);
+pub(super) struct Ident<'a>(pub(super) &'a str);
 
-impl Ident {
+impl<'a> Ident<'a> {
     /// `name`, unless a module can't bind it.
-    pub(super) fn new(name: &'static str) -> Option<Self> {
+    pub(super) fn new(name: &'a str) -> Option<Self> {
         // every module runs in strict mode, which can't bind these either
         let strict = matches!(name, "eval" | "arguments");
         let bindable = is_identifier_name_patched(name) && !is_reserved_keyword(name) && !strict;
@@ -72,7 +72,7 @@ impl<'a> Ts<'a> {
     /// The aliases in `used`, and every alias they need, from `prelude.d.ts`.
     ///
     /// A linter flags a private alias that a `.ts` file never uses.
-    pub(super) fn prelude(self, used: &BTreeSet<Ident>) -> Vec<Statement<'a>> {
+    pub(super) fn prelude(self, used: &BTreeSet<Ident<'a>>) -> Vec<Statement<'a>> {
         let allocator = self.ast.allocator();
         let source = include_str!("../prelude.d.ts");
         let mut program = Parser::new(allocator, source, SourceType::d_ts()).parse().program;
@@ -118,7 +118,11 @@ impl<'a> Ts<'a> {
     /// `imported as local`
     ///
     /// An `imported` that isn't an identifier prints quoted.
-    pub(super) fn specifier(self, imported: &str, local: Ident) -> ImportDeclarationSpecifier<'a> {
+    pub(super) fn specifier(
+        self,
+        imported: &str,
+        local: Ident<'a>,
+    ) -> ImportDeclarationSpecifier<'a> {
         let imported = self.module_export_name(imported);
         let local = BindingIdentifier::new(SPAN, local.0, self.ast);
         let kind = ImportOrExportKind::Value;
@@ -126,7 +130,7 @@ impl<'a> Ts<'a> {
     }
 
     /// `* as name`
-    pub(super) fn namespace_import(self, name: Ident) -> ImportDeclarationSpecifier<'a> {
+    pub(super) fn namespace_import(self, name: Ident<'a>) -> ImportDeclarationSpecifier<'a> {
         let local = BindingIdentifier::new(SPAN, name.0, self.ast);
         ImportDeclarationSpecifier::new_import_namespace_specifier(SPAN, local, self.ast)
     }
@@ -143,7 +147,7 @@ impl<'a> Ts<'a> {
     }
 
     /// `export type { names };`
-    pub(super) fn export_type(self, names: impl IntoIterator<Item = Ident>) -> Statement<'a> {
+    pub(super) fn export_type(self, names: impl IntoIterator<Item = Ident<'a>>) -> Statement<'a> {
         let specifiers = names.into_iter().map(|name| {
             let local = ModuleExportName::new_identifier_reference(SPAN, name.0, self.ast);
             let exported = ModuleExportName::new_identifier_name(SPAN, name.0, self.ast);
@@ -159,7 +163,7 @@ impl<'a> Ts<'a> {
     /// An `exported` that isn't an identifier prints quoted.
     pub(super) fn export_from(
         self,
-        names: impl IntoIterator<Item = (Ident, impl AsRef<str>)>,
+        names: impl IntoIterator<Item = (Ident<'a>, impl AsRef<str>)>,
         source: &str,
     ) -> Statement<'a> {
         let specifiers = names.into_iter().map(|(local, exported)| {
@@ -175,7 +179,7 @@ impl<'a> Ts<'a> {
     }
 
     /// `const name = value;`
-    pub(super) fn constant(self, name: Ident, value: Expression<'a>) -> Declaration<'a> {
+    pub(super) fn constant(self, name: Ident<'a>, value: Expression<'a>) -> Declaration<'a> {
         let name = BindingPattern::new_binding_identifier(SPAN, name.0, self.ast);
         let declarator = VariableDeclarator::new(SPAN, name, None, Some(value), false, self.ast);
         let kind = VariableDeclarationKind::Const;
@@ -183,7 +187,7 @@ impl<'a> Ts<'a> {
     }
 
     /// `declare const name: ty;`
-    pub(super) fn declare_constant(self, name: Ident, ty: TSType<'a>) -> Declaration<'a> {
+    pub(super) fn declare_constant(self, name: Ident<'a>, ty: TSType<'a>) -> Declaration<'a> {
         let name = BindingPattern::new_binding_identifier(SPAN, name.0, self.ast);
         let ty = Some(TSTypeAnnotation::boxed(SPAN, ty, self.ast));
         let declarator = VariableDeclarator::new(SPAN, name, ty, None, false, self.ast);
@@ -194,7 +198,7 @@ impl<'a> Ts<'a> {
     /// `declare function name(parameters): returned;`
     pub(super) fn declare_function(
         self,
-        name: Ident,
+        name: Ident<'a>,
         parameters: impl IntoIterator<Item = FormalParameter<'a>>,
         returned: TSType<'a>,
     ) -> Declaration<'a> {
@@ -223,7 +227,7 @@ impl<'a> Ts<'a> {
     /// `name?: ty`
     pub(super) fn parameter(
         self,
-        name: Ident,
+        name: Ident<'a>,
         optionality: Optionality,
         ty: TSType<'a>,
     ) -> FormalParameter<'a> {
@@ -236,8 +240,8 @@ impl<'a> Ts<'a> {
     /// `type name<parameters> = ty;`
     pub(super) fn type_alias(
         self,
-        name: Ident,
-        parameters: impl IntoIterator<Item = Ident>,
+        name: Ident<'a>,
+        parameters: impl IntoIterator<Item = Ident<'a>>,
         ty: TSType<'a>,
     ) -> Declaration<'a> {
         let name = BindingIdentifier::new(SPAN, name.0, self.ast);
@@ -254,7 +258,7 @@ impl<'a> Ts<'a> {
     /// `namespace name { body }`
     pub(super) fn namespace(
         self,
-        name: Ident,
+        name: Ident<'a>,
         body: impl IntoIterator<Item = Statement<'a>>,
     ) -> Declaration<'a> {
         let name = BindingIdentifier::new(SPAN, name.0, self.ast);
@@ -267,7 +271,7 @@ impl<'a> Ts<'a> {
     /// `declare namespace name.inner { body }`
     pub(super) fn declare_namespace(
         self,
-        name: Ident,
+        name: Ident<'a>,
         inner: &[&str],
         body: impl IntoIterator<Item = Statement<'a>>,
     ) -> Declaration<'a> {
@@ -287,7 +291,7 @@ impl<'a> Ts<'a> {
     /// `(parameters) => body`
     pub(super) fn arrow(
         self,
-        parameters: impl IntoIterator<Item = Ident>,
+        parameters: impl IntoIterator<Item = Ident<'a>>,
         body: Expression<'a>,
     ) -> Expression<'a> {
         let parameters = parameters.into_iter().map(|name| {
@@ -314,13 +318,13 @@ impl<'a> Ts<'a> {
     }
 
     /// `object.property`
-    pub(super) fn member(self, object: Expression<'a>, property: Ident) -> Expression<'a> {
+    pub(super) fn member(self, object: Expression<'a>, property: Ident<'a>) -> Expression<'a> {
         let property = IdentifierName::new(SPAN, property.0, self.ast);
         Expression::new_static_member_expression(SPAN, object, property, false, self.ast)
     }
 
     /// `name`
-    pub(super) fn name(self, name: Ident) -> Expression<'a> {
+    pub(super) fn name(self, name: Ident<'a>) -> Expression<'a> {
         Expression::new_identifier(SPAN, name.0, self.ast)
     }
 
@@ -337,7 +341,7 @@ impl<'a> Ts<'a> {
     /// `name<arguments>`
     pub(super) fn reference(
         self,
-        name: Ident,
+        name: Ident<'a>,
         arguments: impl IntoIterator<Item = TSType<'a>>,
     ) -> TSType<'a> {
         self.qualified(name, [], arguments)
@@ -346,7 +350,7 @@ impl<'a> Ts<'a> {
     /// `root.members<arguments>`
     pub(super) fn qualified<'s>(
         self,
-        root: Ident,
+        root: Ident<'a>,
         members: impl IntoIterator<Item = &'s str>,
         arguments: impl IntoIterator<Item = TSType<'a>>,
     ) -> TSType<'a> {
@@ -458,7 +462,7 @@ impl<'a> Ts<'a> {
     /// `[name: key]: ty`
     pub(super) fn index_signature(
         self,
-        name: Ident,
+        name: Ident<'a>,
         key: TSType<'a>,
         ty: TSType<'a>,
     ) -> TSSignature<'a> {
@@ -469,13 +473,13 @@ impl<'a> Ts<'a> {
     }
 
     /// `typeof name`
-    pub(super) fn type_query(self, name: Ident) -> TSType<'a> {
+    pub(super) fn type_query(self, name: Ident<'a>) -> TSType<'a> {
         let name = TSTypeQueryExprName::new_identifier_reference(SPAN, name.0, self.ast);
         TSType::new_ts_type_query(SPAN, name, None, self.ast)
     }
 
     /// `typeof import("source").name`
-    pub(super) fn typeof_import(self, source: &str, name: Ident) -> TSType<'a> {
+    pub(super) fn typeof_import(self, source: &str, name: Ident<'a>) -> TSType<'a> {
         let source = StringLiteral::new(SPAN, self.text(source), None, self.ast);
         let name = TSImportTypeQualifier::new_identifier(SPAN, name.0, self.ast);
         let import =

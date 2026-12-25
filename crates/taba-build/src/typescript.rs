@@ -150,10 +150,10 @@ struct Printer<'a> {
     origins: Origins,
 
     /// The prelude aliases its objects with [parts](Rest::Parts) go through.
-    prelude: BTreeSet<Ident>,
+    prelude: BTreeSet<Ident<'static>>,
 
     /// The namespaces at its top, which its export list names.
-    exports: BTreeSet<Ident>,
+    exports: BTreeSet<Ident<'static>>,
 }
 
 impl<'a> Printer<'a> {
@@ -211,7 +211,7 @@ impl<'a> Printer<'a> {
     }
 
     /// `export type Foo<T> = ...;`, with `named`'s docs, parameters and shape.
-    fn alias(&mut self, path: &[&str], name: Ident, named: &Named) -> Statement<'a> {
+    fn alias(&mut self, path: &[&str], name: Ident<'a>, named: &Named) -> Statement<'a> {
         let ts = self.ts;
         let span = self.comments.jsdoc(named.docs);
         let mut declaring = Declaring::new(self, named);

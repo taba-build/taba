@@ -376,7 +376,7 @@ fn declarations_file<'a>(
 /// `export declare function buy(request: ..., options?: $CallOptions): Promise<...>;`
 fn signature<'a>(
     printer: &mut Printer<'a>,
-    function: Ident,
+    function: Ident<'a>,
     procedure: &procedure::Declaration,
 ) -> Statement<'a> {
     let ts = printer.ts;
@@ -444,7 +444,7 @@ fn export_connect(ts: Ts<'_>) -> Statement<'_> {
 fn caller<'a>(
     ts: Ts<'a>,
     comments: &mut Comments,
-    function: Ident,
+    function: Ident<'a>,
     procedure: &procedure::Declaration,
 ) -> Statement<'a> {
     let span = comments.jsdoc(&[&format!("@type {{{}}}", declared(ts, function))]);
@@ -473,7 +473,7 @@ fn declared(ts: Ts<'_>, function: Ident) -> String {
 }
 
 /// The `@taba-build/rpc` interface a procedure's options take, and its name in a declarations file.
-fn options(procedure: &procedure::Declaration) -> (Ident, Ident) {
+fn options(procedure: &procedure::Declaration) -> (Ident<'static>, Ident<'static>) {
     match procedure.reply {
         ReplyShape::Once(_) => (Ident("CallOptions"), Ident("$CallOptions")),
         ReplyShape::AsyncIter(_) => (Ident("AsyncIteratorOptions"), Ident("$AsyncIteratorOptions")),
@@ -499,7 +499,7 @@ fn procedures_file(modules: &BTreeMap<&str, BTreeMap<Ident, &procedure::Declarat
 /// `export { buy as "game::Buy" } from "../game/index.js";`, for each module's procedures.
 fn export_procedures<'a>(
     ts: Ts<'a>,
-    modules: &BTreeMap<&str, BTreeMap<Ident, &procedure::Declaration>>,
+    modules: &BTreeMap<&str, BTreeMap<Ident<'a>, &procedure::Declaration>>,
 ) -> impl Iterator<Item = Statement<'a>> {
     modules.iter().map(move |(module_path, procedures)| {
         let segments: Vec<_> = module_path.split("::").map(unraw).collect();
