@@ -10,7 +10,7 @@ use taba::__private::procedure::Declaration;
 
 use super::{
     super::ts::Ident,
-    DECLARATIONS_FILE, RPC, SCRIPT_FILE, TypeScript,
+    FILE_DECLARATIONS, FILE_SCRIPT, RPC, TypeScript,
     disk::{Change, Found},
     file::{
         File, Module, mock_file, mock_script, procedures_file, procedures_script, root_script,
@@ -27,15 +27,15 @@ impl TypeScript {
         let modules = self.modules(refusals);
         let connects = !modules.is_empty();
         let types = types_file(&self.types, connects, refusals);
-        let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types)];
+        let mut files = vec![(self.dir.join(FILE_DECLARATIONS), types)];
         if connects {
-            files.push((self.dir.join(SCRIPT_FILE), root_script()));
+            files.push((self.dir.join(FILE_SCRIPT), root_script()));
         }
 
         for module in &modules {
             let dir = self.dir.join(module.dir());
-            files.push((dir.join(SCRIPT_FILE), module.script()));
-            files.push((dir.join(DECLARATIONS_FILE), module.declarations()));
+            files.push((dir.join(FILE_SCRIPT), module.script()));
+            files.push((dir.join(FILE_DECLARATIONS), module.declarations()));
         }
 
         if !self.test_runners.is_empty() {
@@ -79,14 +79,14 @@ impl TypeScript {
     fn test_files(&self, modules: &[Module]) -> Vec<(PathBuf, File)> {
         let dir = self.dir.join("test");
         let mut files = vec![
-            (dir.join(SCRIPT_FILE), procedures_script(modules)),
-            (dir.join(DECLARATIONS_FILE), procedures_file(modules)),
+            (dir.join(FILE_SCRIPT), procedures_script(modules)),
+            (dir.join(FILE_DECLARATIONS), procedures_file(modules)),
         ];
         for runner in &self.test_runners {
             let dir = dir.join(runner.slug());
             let package = format!("{RPC}/{}", runner.slug());
-            files.push((dir.join(SCRIPT_FILE), mock_script(&package)));
-            files.push((dir.join(DECLARATIONS_FILE), mock_file(&package)));
+            files.push((dir.join(FILE_SCRIPT), mock_script(&package)));
+            files.push((dir.join(FILE_DECLARATIONS), mock_file(&package)));
         }
 
         files

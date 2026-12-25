@@ -22,7 +22,7 @@ use super::{
         Declarations, Declaring, Origins, Printer,
         ts::{Comments, Ident, Ts},
     },
-    MAP_FILE, RPC, SCRIPT_FILE,
+    FILE_MAP, FILE_SCRIPT, RPC,
     resolve::Refusal,
     takes_request,
 };
@@ -83,7 +83,7 @@ impl<'a> Module<'a> {
         let interfaces = self.procedures.values().map(|procedure| options(procedure));
         let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
         let names = names.into_iter().map(|(imported, local)| ts.specifier(imported.0, local));
-        let types = format!("{}{SCRIPT_FILE}", "../".repeat(self.path.len()));
+        let types = format!("{}{FILE_SCRIPT}", "../".repeat(self.path.len()));
         let imports = [printer.import_types(&types), ts.import_type(names, RPC)];
         let body = self
             .procedures
@@ -100,7 +100,7 @@ impl<'a> Module<'a> {
     fn exports(&self, ts: Ts<'a>) -> Statement<'a> {
         let procedures = self.procedures.iter();
         let names = procedures.map(|(&function, procedure)| (function, (procedure.named)().path()));
-        ts.export_from(names, &format!("../{}/{SCRIPT_FILE}", self.path.join("/")))
+        ts.export_from(names, &format!("../{}/{FILE_SCRIPT}", self.path.join("/")))
     }
 }
 
@@ -122,7 +122,7 @@ pub(super) fn types_file(
     let allocator = Allocator::default();
     let mut printer = Printer::new(&allocator);
     let ts = printer.ts;
-    let mut imports = vec![printer.import_types(&format!("./{SCRIPT_FILE}"))];
+    let mut imports = vec![printer.import_types(&format!("./{FILE_SCRIPT}"))];
     let body = types.modules(&mut printer);
     for &name in &printer.exports {
         if Ident::new(name.0).is_none() {
@@ -144,7 +144,7 @@ fn declarations_file<'a>(
 ) -> File {
     let origins = mem::take(&mut printer.origins);
     let code = Codegen::new().build(&printer.program(imports, body)).code;
-    let text = format!("{code}//# sourceMappingURL={MAP_FILE}\n");
+    let text = format!("{code}//# sourceMappingURL={FILE_MAP}\n");
     File::Declarations { text, origins }
 }
 
@@ -229,7 +229,7 @@ fn caller<'a>(
 /// `typeof import("./index.js").buy`, which TypeScript reads from the declarations file beside it.
 fn declared(ts: Ts<'_>, function: Ident) -> String {
     let mut codegen = Codegen::new();
-    let declared = ts.typeof_import(&format!("./{SCRIPT_FILE}"), function);
+    let declared = ts.typeof_import(&format!("./{FILE_SCRIPT}"), function);
     declared.print(&mut codegen, Context::default());
     codegen.into_source_text()
 }
@@ -267,7 +267,7 @@ pub(super) fn mock_script(package: &str) -> File {
     let mock = ts.call(ts.name(mocking), [ts.name(procedures)]);
     let body = [
         ts.import([ts.specifier(mocking.0, mocking)], package),
-        ts.import([ts.namespace_import(procedures)], &format!("../{SCRIPT_FILE}")),
+        ts.import([ts.namespace_import(procedures)], &format!("../{FILE_SCRIPT}")),
         export_replies(ts, package),
         ts.export(SPAN, ts.constant(Ident("mock"), mock)),
     ];
@@ -284,7 +284,7 @@ pub(super) fn mock_file(package: &str) -> File {
     let procedures = Ident("procedures");
     let imports = [
         ts.import_type([ts.specifier(interface.0, interface)], package),
-        ts.import_type([ts.namespace_import(procedures)], &format!("../{SCRIPT_FILE}")),
+        ts.import_type([ts.namespace_import(procedures)], &format!("../{FILE_SCRIPT}")),
     ];
     let mock = ts.reference(interface, [ts.type_query(procedures)]);
     let body = vec![

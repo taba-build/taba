@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{DECLARATIONS_FILE, MAP_FILE, MARKER, SCRIPT_FILE, WriteError};
+use super::{FILE_DECLARATIONS, FILE_MAP, FILE_SCRIPT, MARKER, WriteError};
 
 pub(super) enum Found {
     Dir,
@@ -64,10 +64,10 @@ pub(super) fn walk(dir: &Path) -> Result<BTreeMap<PathBuf, Found>, WriteError> {
             if kind.is_dir() {
                 dirs.push(path.clone());
                 found.insert(path, Found::Dir);
-            } else if kind.is_file() && name == MAP_FILE {
+            } else if kind.is_file() && name == FILE_MAP {
                 let contents = read()?;
                 maps.push((path, contents));
-            } else if kind.is_file() && (name == SCRIPT_FILE || name == DECLARATIONS_FILE) {
+            } else if kind.is_file() && (name == FILE_SCRIPT || name == FILE_DECLARATIONS) {
                 let contents = read()?;
                 let taba = contents.starts_with(MARKER.as_bytes());
                 found.insert(path, if taba { Found::Taba(contents) } else { Found::Other });
@@ -79,7 +79,7 @@ pub(super) fn walk(dir: &Path) -> Result<BTreeMap<PathBuf, Found>, WriteError> {
 
     // a declaration map can't (currently) hold `MARKER`, so simply check its declarations file
     for (path, contents) in maps {
-        let declarations = path.with_file_name(DECLARATIONS_FILE);
+        let declarations = path.with_file_name(FILE_DECLARATIONS);
         let taba = matches!(found.get(&declarations), Some(Found::Taba(_)));
         found.insert(path, if taba { Found::Taba(contents) } else { Found::Other });
     }

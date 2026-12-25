@@ -42,10 +42,10 @@ const INPUT: Ident = Ident("Input");
 const PRELUDE: Ident = Ident("$prelude");
 
 /// The prelude's alias for an input with [parts](Rest::Parts).
-const INPUT_WITH_PARTS: Ident = Ident("InputWithParts");
+const PRELUDE_INPUT_WITH_PARTS: Ident = Ident("InputWithParts");
 
 /// The prelude's alias for an output with [parts](Rest::Parts).
-const OUTPUT_WITH_PARTS: Ident = Ident("OutputWithParts");
+const PRELUDE_OUTPUT_WITH_PARTS: Ident = Ident("OutputWithParts");
 
 /// The namespace a file imports the declared types as, like `$.app.Foo`.
 const TYPES: Ident = Ident("$");
@@ -286,8 +286,8 @@ impl<'p, 'a> Declaring<'p, 'a> {
         };
         let parts = ts.tuple(parts.iter().map(|part| self.ty(part)));
         let merge = match self.named.direction {
-            Direction::Input => INPUT_WITH_PARTS,
-            Direction::Output => OUTPUT_WITH_PARTS,
+            Direction::Input => PRELUDE_INPUT_WITH_PARTS,
+            Direction::Output => PRELUDE_OUTPUT_WITH_PARTS,
         };
         self.file.prelude.insert(merge);
         ts.qualified(PRELUDE, [merge.0], [declared, parts])

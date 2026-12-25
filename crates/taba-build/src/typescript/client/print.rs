@@ -9,7 +9,7 @@ use std::{
 
 use sugar_path::SugarPath;
 
-use super::{DECLARATIONS_FILE, MAP_FILE, MARKER, TypeScript, WriteError, file::File, map};
+use super::{FILE_DECLARATIONS, FILE_MAP, MARKER, TypeScript, WriteError, file::File, map};
 
 impl TypeScript {
     /// The client's [files](Self::files) through `transform`, each `index.d.ts` with its map.
@@ -31,10 +31,10 @@ impl TypeScript {
                 File::Declarations { text, origins } => {
                     let mut dir = path::absolute(&path).map_err(WriteError::pathed(&path))?;
                     dir.pop();
-                    let map = map::map(DECLARATIONS_FILE, &text, &origins, |file| {
+                    let map = map::map(FILE_DECLARATIONS, &text, &origins, |file| {
                         source(root, &dir, file)
                     });
-                    finished.insert(path.with_file_name(MAP_FILE), map);
+                    finished.insert(path.with_file_name(FILE_MAP), map);
                     text
                 }
             };
