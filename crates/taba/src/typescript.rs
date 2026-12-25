@@ -281,6 +281,13 @@ impl Named {
     pub fn path(&self) -> String {
         format!("{}::{}", self.module_path, self.name)
     }
+
+    /// Each name in its module's path, crate first and without any `r#`.
+    pub fn module(&self) -> Vec<&'static str> {
+        let names = self.module_path.split("::");
+        // `module_path!` keeps the `r#` of a module named after a keyword
+        names.map(|name| name.strip_prefix("r#").unwrap_or(name)).collect()
+    }
 }
 
 /// Which derive built a [`Named`].

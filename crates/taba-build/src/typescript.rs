@@ -5,7 +5,6 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
-    iter,
     panic::Location,
 };
 
@@ -191,7 +190,7 @@ impl<'a> Printer<'a> {
     /// `declare namespace app.foo { ... }`, with a single Rust module's types.
     fn module(&mut self, types: &[&Named]) -> Statement<'a> {
         let ts = self.ts;
-        let path: Vec<_> = types[0].module_path.split("::").map(unraw).collect();
+        let path = types[0].module();
         let name = Ident(path[0]);
         self.exports.insert(name);
         let declarations = types.iter().map(|named| match named.direction {
@@ -337,8 +336,9 @@ impl<'p, 'a> Declaring<'p, 'a> {
     fn reference(&mut self, referenced: &Named, arguments: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
         let input = (referenced.direction == Direction::Input).then_some(INPUT.0);
-        let segments = referenced.module_path.split("::").map(unraw);
-        let path = segments.chain(iter::once(referenced.name)).chain(input);
+        let mut path = referenced.module();
+        path.push(referenced.name);
+        path.extend(input);
         ts.qualified(TYPES, path, arguments.iter().map(|argument| self.ty(argument)))
     }
 }
@@ -370,9 +370,4 @@ fn is_never(shape: &Shape) -> bool {
 /// Parts are intersected, so one `never` part makes the whole object `never`.
 fn has_never_part(object: &Object) -> bool {
     matches!(object.rest, Rest::Parts(parts) if parts.iter().any(is_never))
-}
-
-/// Strip the raw identifier prefix.
-fn unraw(segment: &str) -> &str {
-    segment.strip_prefix("r#").unwrap_or(segment)
 }

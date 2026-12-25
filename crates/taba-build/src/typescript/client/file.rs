@@ -20,10 +20,9 @@ use super::{
     super::{
         Declarations, Declaring, Origins, Printer,
         ts::{Comments, Ident, Ts},
-        unraw,
     },
     MAP_FILE, RPC, SCRIPT_FILE,
-    resolve::Refusal,
+    resolve::{Modules, Refusal},
     takes_request,
 };
 
@@ -213,9 +212,7 @@ fn options(procedure: &procedure::Declaration) -> (Ident<'static>, Ident<'static
     }
 }
 
-pub(super) fn procedures_script(
-    modules: &BTreeMap<&str, BTreeMap<Ident, &procedure::Declaration>>,
-) -> File {
+pub(super) fn procedures_script(modules: &Modules<'_>) -> File {
     let allocator = Allocator::default();
     let ts = Ts::new(&allocator);
     let body = export_procedures(ts, modules);
@@ -223,9 +220,7 @@ pub(super) fn procedures_script(
     File::Script(Codegen::new().build(&program).code)
 }
 
-pub(super) fn procedures_file(
-    modules: &BTreeMap<&str, BTreeMap<Ident, &procedure::Declaration>>,
-) -> File {
+pub(super) fn procedures_file(modules: &Modules<'_>) -> File {
     let allocator = Allocator::default();
     let printer = Printer::new(&allocator);
     let body = export_procedures(printer.ts, modules).collect();
@@ -234,15 +229,11 @@ pub(super) fn procedures_file(
 }
 
 /// `export { buy as "game::Buy" } from "../game/index.js";`, for each module's procedures.
-fn export_procedures<'a>(
-    ts: Ts<'a>,
-    modules: &BTreeMap<&str, BTreeMap<Ident<'a>, &procedure::Declaration>>,
-) -> impl Iterator<Item = Statement<'a>> {
-    modules.iter().map(move |(module_path, procedures)| {
-        let segments: Vec<_> = module_path.split("::").map(unraw).collect();
+fn export_procedures<'a>(ts: Ts<'a>, modules: &Modules<'a>) -> impl Iterator<Item = Statement<'a>> {
+    modules.iter().map(move |(module, procedures)| {
         let names =
             procedures.iter().map(|(&function, procedure)| (function, (procedure.named)().path()));
-        ts.export_from(names, &format!("../{}/{SCRIPT_FILE}", segments.join("/")))
+        ts.export_from(names, &format!("../{}/{SCRIPT_FILE}", module.join("/")))
     })
 }
 

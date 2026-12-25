@@ -6,10 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use taba::Procedures;
+use taba::{__private::procedure::Declaration, Procedures};
 
 use super::{
-    super::{ts::Ident, unraw},
+    super::ts::Ident,
     DECLARATIONS_FILE, RPC, SCRIPT_FILE, TypeScript,
     disk::{Change, Found},
     file::{
@@ -18,13 +18,19 @@ use super::{
     },
 };
 
+/// A module's path, like `["game", "shop"]` for `game::shop`.
+type ModulePath<'a> = Vec<&'a str>;
+
+/// Each module's procedures, by the name TypeScript calls them.
+pub(super) type Modules<'a> = BTreeMap<ModulePath<'a>, BTreeMap<Ident<'a>, &'a Declaration>>;
+
 impl TypeScript {
     /// The client's files.
     ///
     /// Every type goes in the client's `index.d.ts`, and each module with procedures gets an
     /// `index.js` and `index.d.ts` of its own.
     pub(super) fn files(&self, refusals: &mut BTreeSet<Refusal>) -> Vec<(PathBuf, File)> {
-        let mut modules: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        let mut modules = Modules::new();
         let mut clashes = BTreeMap::new();
         for declaration in self.procedures.iter().flat_map(Procedures::__declarations) {
             let named = (declaration.named)();
@@ -40,11 +46,11 @@ impl TypeScript {
                 continue;
             };
 
-            let module = modules.entry(named.module_path).or_default();
+            let module = modules.entry(named.module()).or_default();
             let first = module.entry(function).or_insert(declaration);
             let first = (first.named)();
             if first.name != named.name {
-                let clash = clashes.entry((named.module_path, function));
+                let clash = clashes.entry((named.module(), function));
                 clash.or_insert_with(|| BTreeSet::from([first.path()])).insert(named.path());
             }
         }
@@ -59,12 +65,11 @@ impl TypeScript {
             files.push((self.dir.join(SCRIPT_FILE), root_script()));
         }
 
-        for (module_path, procedures) in &modules {
-            let segments: Vec<_> = module_path.split("::").map(unraw).collect();
+        for (module, procedures) in &modules {
             let mut dir = self.dir.clone();
-            dir.extend(&segments);
+            dir.extend(module);
             files.push((dir.join(SCRIPT_FILE), script(procedures)));
-            let specifier = format!("{}{SCRIPT_FILE}", "../".repeat(segments.len()));
+            let specifier = format!("{}{SCRIPT_FILE}", "../".repeat(module.len()));
             let functions = functions_file(&specifier, procedures);
             files.push((dir.join(DECLARATIONS_FILE), functions));
         }
