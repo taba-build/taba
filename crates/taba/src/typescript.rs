@@ -86,6 +86,11 @@ pub enum Shape {
     /// Any one of these.
     Union(&'static [Shape]),
 
+    /// An enum with `#[serde(untagged)]`.
+    ///
+    /// Serde reads it as the first of these that fits.
+    Untagged(&'static [Shape]),
+
     /// An enum with `#[serde(tag = "...")]`.
     Tagged {
         /// The tag's key, e.g. `kind` in `{ kind: "Added", title: "buy milk" }`.
@@ -112,7 +117,9 @@ impl Shape {
         match self {
             Shape::BigInt => true,
             Shape::Array(item) | Shape::Record(item) => item.holds_bigint(),
-            Shape::Tuple(shapes) | Shape::Union(shapes) => any_bigint(shapes),
+            Shape::Tuple(shapes) | Shape::Union(shapes) | Shape::Untagged(shapes) => {
+                any_bigint(shapes)
+            }
 
             // the `u64` in `Page<u64>`, since `Page`'s own fields are checked when it's derived
             Shape::Reference(_, arguments) => any_bigint(arguments),

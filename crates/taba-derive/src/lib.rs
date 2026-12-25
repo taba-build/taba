@@ -926,7 +926,7 @@ impl<'a> Expander<'a> {
         let present =
             variants.iter().filter(|variant| !self.direction.skips_variant(&variant.attrs));
         match self.container.attrs.tag() {
-            TagType::None => union(present.map(|variant| self.untagged(variant))),
+            TagType::None => untagged(present.map(|variant| self.untagged(variant))),
             TagType::External => union(present.map(|variant| self.externally_tagged(variant))),
             TagType::Internal { tag } => {
                 tagged(tag, present.map(|variant| self.internally_tagged(variant)))
@@ -1118,6 +1118,11 @@ fn keys(properties: impl IntoIterator<Item = Tokens>, rest: Tokens) -> Tokens {
 fn tagged(tag: &str, variants: impl IntoIterator<Item = Tokens>) -> Tokens {
     let variants = variants.into_iter();
     quote!(_taba::Shape::Tagged { tag: #tag, variants: &[#(#variants),*] })
+}
+
+fn untagged(shapes: impl IntoIterator<Item = Tokens>) -> Tokens {
+    let shapes = shapes.into_iter();
+    quote!(_taba::Shape::Untagged(&[#(#shapes),*]))
 }
 
 fn union(shapes: impl IntoIterator<Item = Tokens>) -> Tokens {

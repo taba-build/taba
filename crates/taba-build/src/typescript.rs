@@ -98,7 +98,9 @@ impl Declarations {
             Shape::AllowPrecisionLoss(item) | Shape::Array(item) | Shape::Record(item) => {
                 self.add(item)
             }
-            Shape::Tuple(items) | Shape::Union(items) => self.add_all(*items),
+            Shape::Tuple(items) | Shape::Union(items) | Shape::Untagged(items) => {
+                self.add_all(*items)
+            }
             Shape::Object(object) => self.add_object(object),
             Shape::Tagged { variants, .. } => {
                 for variant in *variants {
@@ -263,7 +265,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
                 let properties = self.properties(object.properties);
                 self.object(properties, &object.rest)
             }
-            Shape::Union(members) => self.union(members),
+            Shape::Union(members) | Shape::Untagged(members) => self.union(members),
             Shape::Tagged { tag, variants } => self.tagged(tag, variants),
             Shape::Parameter(index) => ts.reference(Ident(self.named.parameters[*index]), []),
             Shape::Reference(named, arguments) => self.reference(named(), arguments),
