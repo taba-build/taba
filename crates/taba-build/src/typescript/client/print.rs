@@ -19,27 +19,23 @@ impl TypeScript {
         root: &Path,
     ) -> Result<BTreeMap<PathBuf, String>, WriteError> {
         let mut finished = BTreeMap::new();
-        for (path, mut file) in files {
-            let (File::Script(text) | File::Declarations { text, .. }) = &mut file;
-            *text = format!("{MARKER}\n{text}");
+        for (path, file) in files {
+            let mut text = format!("{MARKER}\n{file}");
             if let Some(transform) = &mut self.transform {
-                *text =
-                    transform(&path, text).map_err(|error| WriteError::transform(&path, error))?;
+                text =
+                    transform(&path, &text).map_err(|error| WriteError::transform(&path, error))?;
             }
-            let text = match file {
-                File::Script(text) => text,
-                File::Declarations { text, origins } => {
-                    let mut dir = path::absolute(&path).map_err(WriteError::pathed(&path))?;
-                    dir.pop();
-                    let map = map::map(FILE_DECLARATIONS, &text, &origins, |file| {
-                        source(root, &dir, file)
-                    });
-                    finished.insert(path.with_file_name(FILE_MAP), map);
-                    text
-                }
-            };
+
+            if let File::Declarations { origins, .. } = file {
+                let mut dir = path::absolute(&path).map_err(WriteError::pathed(&path))?;
+                dir.pop();
+                let source = |file: &str| source(root, &dir, file);
+                let map = map::map(FILE_DECLARATIONS, &text, &origins, source);
+                finished.insert(path.with_file_name(FILE_MAP), map);
+            }
             finished.insert(path, text);
         }
+
         Ok(finished)
     }
 }

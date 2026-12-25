@@ -9,13 +9,10 @@ use std::{
 use taba::__private::procedure::Declaration;
 
 use super::{
-    super::ts::Ident,
-    FILE_DECLARATIONS, FILE_SCRIPT, RPC, TypeScript,
+    super::ts::{Ident, Ts},
+    FILE_DECLARATIONS, FILE_SCRIPT, TypeScript,
     disk::{Change, Found},
-    file::{
-        File, Module, mock_file, mock_script, procedures_file, procedures_script, root_script,
-        types_file,
-    },
+    file::{File, Module, procedures_file, procedures_script, root_script, types_file},
 };
 
 impl TypeScript {
@@ -23,23 +20,33 @@ impl TypeScript {
     ///
     /// Every type goes in the client's `index.d.ts`, and each module with procedures gets an
     /// `index.js` and `index.d.ts` of its own.
-    pub(super) fn files(&self, refusals: &mut BTreeSet<Refusal>) -> Vec<(PathBuf, File)> {
+    pub(super) fn files<'a>(
+        &self,
+        ts: Ts<'a>,
+        refusals: &mut BTreeSet<Refusal>,
+    ) -> Vec<(PathBuf, File<'a>)> {
+        for name in self.types.crates() {
+            if Ident::new(name).is_none() {
+                refusals.insert(Refusal::Crate(name));
+            }
+        }
+
         let modules = self.modules(refusals);
         let connects = !modules.is_empty();
-        let types = types_file(&self.types, connects, refusals);
+        let types = types_file(ts, &self.types, connects);
         let mut files = vec![(self.dir.join(FILE_DECLARATIONS), types)];
         if connects {
-            files.push((self.dir.join(FILE_SCRIPT), root_script()));
+            files.push((self.dir.join(FILE_SCRIPT), root_script(ts)));
         }
 
         for module in &modules {
             let dir = self.dir.join(module.dir());
-            files.push((dir.join(FILE_SCRIPT), module.script()));
-            files.push((dir.join(FILE_DECLARATIONS), module.declarations()));
+            files.push((dir.join(FILE_SCRIPT), module.script(ts)));
+            files.push((dir.join(FILE_DECLARATIONS), module.declarations(ts)));
         }
 
         if !self.test_runners.is_empty() {
-            files.extend(self.test_files(&modules));
+            files.extend(self.test_files(ts, &modules));
         }
 
         files
@@ -76,17 +83,16 @@ impl TypeScript {
     }
 
     /// The `test` directory, which exports every procedure and a mock for each test runner.
-    fn test_files(&self, modules: &[Module]) -> Vec<(PathBuf, File)> {
+    fn test_files<'a>(&self, ts: Ts<'a>, modules: &[Module]) -> Vec<(PathBuf, File<'a>)> {
         let dir = self.dir.join("test");
         let mut files = vec![
-            (dir.join(FILE_SCRIPT), procedures_script(modules)),
-            (dir.join(FILE_DECLARATIONS), procedures_file(modules)),
+            (dir.join(FILE_SCRIPT), procedures_script(ts, modules)),
+            (dir.join(FILE_DECLARATIONS), procedures_file(ts, modules)),
         ];
         for runner in &self.test_runners {
             let dir = dir.join(runner.slug());
-            let package = format!("{RPC}/{}", runner.slug());
-            files.push((dir.join(FILE_SCRIPT), mock_script(&package)));
-            files.push((dir.join(FILE_DECLARATIONS), mock_file(&package)));
+            files.push((dir.join(FILE_SCRIPT), runner.mock_script(ts)));
+            files.push((dir.join(FILE_DECLARATIONS), runner.mock_declarations(ts)));
         }
 
         files

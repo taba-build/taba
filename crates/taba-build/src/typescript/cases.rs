@@ -13,7 +13,7 @@ use taba_rolldown::oxc::{
     codegen::{Codegen, Context, Gen},
 };
 
-use super::{Declaring, Printer};
+use super::{Declaring, Printer, ts::Ts};
 
 /// JSON that tsc checks against declarations, like taba crate's rustc ui tests.
 ///
@@ -100,7 +100,7 @@ impl Cases {
 impl fmt::Display for Cases {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let allocator = Allocator::default();
-        let printer = Printer::new(&allocator);
+        let printer = Printer::new(Ts::new(&allocator));
         let import = printer.import_types(self.specifier);
         f.write_str(&Codegen::new().build(&printer.program([import], Vec::new())).code)?;
 
@@ -140,7 +140,7 @@ fn named(shape: &Shape) -> &'static Named {
 /// `$.app.foo.Bar`, the declaration `shape` refers to.
 fn declared(shape: &Shape) -> String {
     let allocator = Allocator::default();
-    let mut printer = Printer::new(&allocator);
+    let mut printer = Printer::new(Ts::new(&allocator));
     let mut codegen = Codegen::new();
     Declaring::new(&mut printer, named(shape)).ty(shape).print(&mut codegen, Context::default());
     codegen.into_source_text()

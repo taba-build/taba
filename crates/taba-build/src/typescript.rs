@@ -12,7 +12,6 @@ use taba::__private::typescript::{
     Direction, Named, Object, Optionality, Property, Rest, Shape, Variant,
 };
 use taba_rolldown::oxc::{
-    allocator::Allocator,
     ast::ast::{Program, Statement, TSSignature, TSType},
     span::{SPAN, SourceType},
 };
@@ -134,6 +133,11 @@ impl Declarations {
         }
     }
 
+    /// Each type's crate, which is also its top-level TypeScript namespace.
+    fn crates(&self) -> BTreeSet<&'static str> {
+        self.types.iter().map(|declared| declared.0.module()[0]).collect()
+    }
+
     /// `declare namespace app.foo { ... }` for each module's types, in `printer`'s file.
     fn modules<'a>(&self, printer: &mut Printer<'a>) -> Vec<Statement<'a>> {
         let types: Vec<_> = self.types.iter().map(|declared| declared.0).collect();
@@ -150,23 +154,19 @@ struct Printer<'a> {
 
     /// The prelude aliases its objects with [parts](Rest::Parts) go through.
     prelude: BTreeSet<Ident<'static>>,
-
-    /// The namespaces at its top, which its export list names.
-    exports: BTreeSet<Ident<'static>>,
 }
 
 impl<'a> Printer<'a> {
-    fn new(allocator: &'a Allocator) -> Self {
+    fn new(ts: Ts<'a>) -> Self {
         Self {
-            ts: Ts::new(allocator),
+            ts,
             comments: Comments::default(),
             origins: Origins::new(),
             prelude: BTreeSet::new(),
-            exports: BTreeSet::new(),
         }
     }
 
-    /// The finished file, holding `imports`, the prelude it uses, `body`, then its export list.
+    /// The finished file, holding `imports`, the prelude it uses, then `body`.
     fn program(
         self,
         imports: impl IntoIterator<Item = Statement<'a>>,
@@ -176,8 +176,7 @@ impl<'a> Printer<'a> {
         let prelude = ts.prelude(&self.prelude);
         let prelude =
             (!prelude.is_empty()).then(|| ts.declare_namespace(PRELUDE, &[], prelude).into());
-        let exports = (!self.exports.is_empty()).then(|| ts.export_type(self.exports));
-        let statements = imports.into_iter().chain(prelude).chain(body).chain(exports);
+        let statements = imports.into_iter().chain(prelude).chain(body);
         ts.program(SourceType::d_ts(), self.comments, statements)
     }
 
@@ -191,13 +190,11 @@ impl<'a> Printer<'a> {
     fn module(&mut self, types: &[&Named]) -> Statement<'a> {
         let ts = self.ts;
         let path = types[0].module();
-        let name = Ident(path[0]);
-        self.exports.insert(name);
         let declarations = types.iter().map(|named| match named.direction {
             Direction::Output => self.alias(&path, Ident(named.name), named),
             Direction::Input => self.input(&path, named),
         });
-        ts.declare_namespace(name, &path[1..], declarations).into()
+        ts.declare_namespace(Ident(path[0]), &path[1..], declarations).into()
     }
 
     /// `export namespace Foo { export type Input = ...; }`

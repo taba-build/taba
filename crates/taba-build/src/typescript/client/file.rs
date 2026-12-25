@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    iter, mem,
+    fmt, iter, mem,
     path::PathBuf,
 };
 
@@ -11,8 +11,7 @@ use taba::__private::{
     typescript::{Optionality, Shape},
 };
 use taba_rolldown::oxc::{
-    allocator::Allocator,
-    ast::ast::Statement,
+    ast::ast::{Program, Statement},
     codegen::{Codegen, Context, Gen},
     span::{SPAN, SourceType},
 };
@@ -22,10 +21,11 @@ use super::{
         Declarations, Declaring, Origins, Printer,
         ts::{Comments, Ident, Ts},
     },
-    FILE_MAP, FILE_SCRIPT, RPC,
-    resolve::Refusal,
-    takes_request,
+    FILE_MAP, FILE_SCRIPT, TestRunner, takes_request,
 };
+
+/// The npm package each module's files import.
+const RPC: &str = "@taba-build/rpc";
 
 /// The name a declarations file imports `@taba-build/rpc`'s `Result` as.
 const RESULT: Ident = Ident("$Result");
@@ -34,12 +34,24 @@ const RESULT: Ident = Ident("$Result");
 const PRIVATE: Ident = Ident("$private");
 
 /// One of a client's files, before `transform`.
-pub(super) enum File {
+pub(super) enum File<'a> {
     /// An `index.js`.
-    Script(String),
+    Script(Program<'a>),
 
     /// An `index.d.ts`, and where each of its declarations comes from.
-    Declarations { text: String, origins: Origins },
+    Declarations { program: Program<'a>, origins: Origins },
+}
+
+impl fmt::Display for File<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Script(program) => f.write_str(&Codegen::new().build(program).code),
+            Self::Declarations { program, .. } => {
+                let code = Codegen::new().build(program).code;
+                writeln!(f, "{code}//# sourceMappingURL={FILE_MAP}")
+            }
+        }
+    }
 }
 
 /// A Rust module's procedures, which get a directory of their own in the client.
@@ -48,10 +60,10 @@ pub(super) struct Module<'a> {
     path: Vec<&'static str>,
 
     /// Each procedure, by its function's name.
-    pub(super) procedures: BTreeMap<Ident<'a>, &'a procedure::Declaration>,
+    pub(super) procedures: BTreeMap<Ident<'static>, &'a procedure::Declaration>,
 }
 
-impl<'a> Module<'a> {
+impl Module<'_> {
     /// A module with no procedures.
     pub(super) fn new(path: Vec<&'static str>) -> Self {
         Self { path, procedures: BTreeMap::new() }
@@ -63,23 +75,19 @@ impl<'a> Module<'a> {
     }
 
     /// Its `index.js`, a function calling each procedure through `@taba-build/rpc`.
-    pub(super) fn script(&self) -> File {
-        let allocator = Allocator::default();
-        let ts = Ts::new(&allocator);
+    pub(super) fn script<'a>(&self, ts: Ts<'a>) -> File<'a> {
         let mut comments = Comments::default();
         let mut body = vec![import_private(ts)];
         for (&function, procedure) in &self.procedures {
             body.push(caller(ts, &mut comments, function, procedure));
         }
-        let program = ts.program(SourceType::mjs(), comments, body);
-        File::Script(Codegen::new().build(&program).code)
+
+        File::Script(ts.program(SourceType::mjs(), comments, body))
     }
 
     /// Its `index.d.ts`, declaring each procedure's function.
-    pub(super) fn declarations(&self) -> File {
-        let allocator = Allocator::default();
-        let mut printer = Printer::new(&allocator);
-        let ts = printer.ts;
+    pub(super) fn declarations<'a>(&self, ts: Ts<'a>) -> File<'a> {
+        let mut printer = Printer::new(ts);
         let interfaces = self.procedures.values().map(|procedure| options(procedure));
         let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
         let names = names.into_iter().map(|(imported, local)| ts.specifier(imported.0, local));
@@ -97,7 +105,7 @@ impl<'a> Module<'a> {
     /// `export { buy as "game::Buy" } from "../game/index.js";`.
     ///
     /// Primarily for the `test` directory.
-    fn exports(&self, ts: Ts<'a>) -> Statement<'a> {
+    fn exports<'a>(&self, ts: Ts<'a>) -> Statement<'a> {
         let procedures = self.procedures.iter();
         let names = procedures.map(|(&function, procedure)| (function, (procedure.named)().path()));
         ts.export_from(names, &format!("../{}/{FILE_SCRIPT}", self.path.join("/")))
@@ -105,33 +113,23 @@ impl<'a> Module<'a> {
 }
 
 /// The client's `index.js`, exporting `@taba-build/rpc`'s `connect` as its default.
-pub(super) fn root_script() -> File {
-    let allocator = Allocator::default();
-    let ts = Ts::new(&allocator);
+pub(super) fn root_script(ts: Ts<'_>) -> File<'_> {
     let body = [import_private(ts), export_connect(ts)];
-    let program = ts.program(SourceType::mjs(), Comments::default(), body);
-    File::Script(Codegen::new().build(&program).code)
+    File::Script(ts.program(SourceType::mjs(), Comments::default(), body))
 }
 
 /// The client's `index.d.ts`, declaring every type in `types`, and `connect` if it `connects`.
-pub(super) fn types_file(
-    types: &Declarations,
-    connects: bool,
-    refusals: &mut BTreeSet<Refusal>,
-) -> File {
-    let allocator = Allocator::default();
-    let mut printer = Printer::new(&allocator);
-    let ts = printer.ts;
+pub(super) fn types_file<'a>(ts: Ts<'a>, types: &Declarations, connects: bool) -> File<'a> {
+    let mut printer = Printer::new(ts);
     let mut imports = vec![printer.import_types(&format!("./{FILE_SCRIPT}"))];
-    let body = types.modules(&mut printer);
-    for &name in &printer.exports {
-        if Ident::new(name.0).is_none() {
-            refusals.insert(Refusal::Crate(name.0));
-        }
-    }
-
     if connects {
         imports.extend([import_private(ts), export_connect(ts)]);
+    }
+
+    let mut body = types.modules(&mut printer);
+    let crates = types.crates();
+    if !crates.is_empty() {
+        body.push(ts.export_type(crates.into_iter().map(Ident)));
     }
 
     declarations_file(printer, imports, body)
@@ -141,11 +139,9 @@ fn declarations_file<'a>(
     mut printer: Printer<'a>,
     imports: impl IntoIterator<Item = Statement<'a>>,
     body: Vec<Statement<'a>>,
-) -> File {
+) -> File<'a> {
     let origins = mem::take(&mut printer.origins);
-    let code = Codegen::new().build(&printer.program(imports, body)).code;
-    let text = format!("{code}//# sourceMappingURL={FILE_MAP}\n");
-    File::Declarations { text, origins }
+    File::Declarations { program: printer.program(imports, body), origins }
 }
 
 /// `export declare function buy(request: ..., options?: $CallOptions): Promise<...>;`
@@ -242,60 +238,56 @@ fn options(procedure: &procedure::Declaration) -> (Ident<'static>, Ident<'static
     }
 }
 
-pub(super) fn procedures_script(modules: &[Module]) -> File {
-    let allocator = Allocator::default();
-    let ts = Ts::new(&allocator);
+pub(super) fn procedures_script<'a>(ts: Ts<'a>, modules: &[Module]) -> File<'a> {
     let body = modules.iter().map(|module| module.exports(ts));
-    let program = ts.program(SourceType::mjs(), Comments::default(), body);
-    File::Script(Codegen::new().build(&program).code)
+    File::Script(ts.program(SourceType::mjs(), Comments::default(), body))
 }
 
-pub(super) fn procedures_file(modules: &[Module]) -> File {
-    let allocator = Allocator::default();
-    let printer = Printer::new(&allocator);
-    let body = modules.iter().map(|module| module.exports(printer.ts)).collect();
-
-    declarations_file(printer, [], body)
+pub(super) fn procedures_file<'a>(ts: Ts<'a>, modules: &[Module]) -> File<'a> {
+    let body = modules.iter().map(|module| module.exports(ts)).collect();
+    declarations_file(Printer::new(ts), [], body)
 }
 
-/// `export const mock = mocking(procedures);`
-pub(super) fn mock_script(package: &str) -> File {
-    let allocator = Allocator::default();
-    let ts = Ts::new(&allocator);
-    let mocking = Ident("mocking");
-    let procedures = Ident("procedures");
-    let mock = ts.call(ts.name(mocking), [ts.name(procedures)]);
-    let body = [
-        ts.import([ts.specifier(mocking.0, mocking)], package),
-        ts.import([ts.namespace_import(procedures)], &format!("../{FILE_SCRIPT}")),
-        export_replies(ts, package),
-        ts.export(SPAN, ts.constant(Ident("mock"), mock)),
-    ];
-    let program = ts.program(SourceType::mjs(), Comments::default(), body);
-    File::Script(Codegen::new().build(&program).code)
-}
+impl TestRunner {
+    /// `export const mock = mocking(procedures);`
+    pub(super) fn mock_script(self, ts: Ts<'_>) -> File<'_> {
+        let mocking = Ident("mocking");
+        let procedures = Ident("procedures");
+        let mock = ts.call(ts.name(mocking), [ts.name(procedures)]);
+        let body = [
+            ts.import([ts.specifier(mocking.0, mocking)], &self.package()),
+            ts.import([ts.namespace_import(procedures)], &format!("../{FILE_SCRIPT}")),
+            self.export_replies(ts),
+            ts.export(SPAN, ts.constant(Ident("mock"), mock)),
+        ];
 
-/// `export declare const mock: Mock<typeof procedures>;`
-pub(super) fn mock_file(package: &str) -> File {
-    let allocator = Allocator::default();
-    let printer = Printer::new(&allocator);
-    let ts = printer.ts;
-    let interface = Ident("Mock");
-    let procedures = Ident("procedures");
-    let imports = [
-        ts.import_type([ts.specifier(interface.0, interface)], package),
-        ts.import_type([ts.namespace_import(procedures)], &format!("../{FILE_SCRIPT}")),
-    ];
-    let mock = ts.reference(interface, [ts.type_query(procedures)]);
-    let body = vec![
-        export_replies(ts, package),
-        ts.export(SPAN, ts.declare_constant(Ident("mock"), mock)),
-    ];
+        File::Script(ts.program(SourceType::mjs(), Comments::default(), body))
+    }
 
-    declarations_file(printer, imports, body)
-}
+    /// `export declare const mock: Mock<typeof procedures>;`
+    pub(super) fn mock_declarations(self, ts: Ts<'_>) -> File<'_> {
+        let interface = Ident("Mock");
+        let procedures = Ident("procedures");
+        let imports = [
+            ts.import_type([ts.specifier(interface.0, interface)], &self.package()),
+            ts.import_type([ts.namespace_import(procedures)], &format!("../{FILE_SCRIPT}")),
+        ];
+        let mock = ts.reference(interface, [ts.type_query(procedures)]);
+        let body = vec![
+            self.export_replies(ts),
+            ts.export(SPAN, ts.declare_constant(Ident("mock"), mock)),
+        ];
 
-/// `export { err, ok, panic } from "@taba-build/rpc/vitest";`
-fn export_replies<'a>(ts: Ts<'a>, package: &str) -> Statement<'a> {
-    ts.export_from(["err", "ok", "panic"].map(|name| (Ident(name), name)), package)
+        declarations_file(Printer::new(ts), imports, body)
+    }
+
+    /// `export { err, ok, panic } from "@taba-build/rpc/vitest";`
+    fn export_replies(self, ts: Ts<'_>) -> Statement<'_> {
+        ts.export_from(["err", "ok", "panic"].map(|name| (Ident(name), name)), &self.package())
+    }
+
+    /// Where its mocks come from, like `@taba-build/rpc/vitest`.
+    fn package(self) -> String {
+        format!("{RPC}/{}", self.slug())
+    }
 }
