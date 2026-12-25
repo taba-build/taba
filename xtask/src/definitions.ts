@@ -8,9 +8,10 @@
 
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, relative } from "node:path";
+import { dirname, normalize, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { normalizeSpawnCommand } from "tinyexec";
 import {
   createMessageConnection,
   StreamMessageReader,
@@ -33,11 +34,13 @@ function expectations(lines: string[]) {
   const comments: { line: number; character: number; method: string; definition: string }[] = [];
   let above = -1;
   for (const [line, text] of lines.entries()) {
-    const marker = /^\s*\/\/\s*\^ (source )?/.exec(text);
+    const marker = /^\s*\/\/\s*\^ (source )?(\S*)/.exec(text);
     if (marker) {
+      const [{ length }, source, path = ""] = marker;
       const character = text.indexOf("^");
-      const method = marker[1] ? "custom/textDocument/sourceDefinition" : "textDocument/definition";
-      comments.push({ line: above, character, method, definition: text.slice(marker[0].length) });
+      const method = source ? "custom/textDocument/sourceDefinition" : "textDocument/definition";
+      const definition = `${normalize(path)}${text.slice(length)}`;
+      comments.push({ line: above, character, method, definition });
     } else {
       above = line;
     }
@@ -63,7 +66,8 @@ function written({ uri, range: { start } }: Location): string {
 }
 
 // xtask's own `tsc`, which pnpm puts on a script's PATH
-const server = spawn("tsc", ["--lsp", "--stdio"]);
+const { command, args, options } = normalizeSpawnCommand("tsc", ["--lsp", "--stdio"]);
+const server = spawn(command, args, { ...options, stdio: "pipe" });
 let stderr = "";
 server.stderr.on("data", (chunk: Buffer) => (stderr += chunk));
 const early = (code: number | null, signal: NodeJS.Signals | null) =>

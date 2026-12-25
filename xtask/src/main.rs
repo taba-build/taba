@@ -32,8 +32,15 @@ enum Xtask {
     /// Write all generated files.
     Generate,
 
-    /// Write all generated files, then run all checks.
-    Ci,
+    /// Build the site.
+    Site,
+
+    /// Write all generated files and run all checks.
+    Ci {
+        /// Skip formatting and generated files.
+        #[arg(long)]
+        prepared: bool,
+    },
 
     /// Pin taba-rolldown to a Rolldown release, or see which fit an MSRV.
     #[command(subcommand)]
@@ -58,7 +65,8 @@ fn main() {
         Xtask::Lint => lint(),
         Xtask::Test => test(),
         Xtask::Generate => generate(),
-        Xtask::Ci => ci(),
+        Xtask::Site => site(),
+        Xtask::Ci { prepared } => ci(prepared),
         Xtask::Rolldown(Rolldown::Pin { version }) => pnpm::xtask("rolldown", &["pin", &version]),
         Xtask::Rolldown(Rolldown::Msrv) => pnpm::xtask("rolldown", &["msrv"]),
     };
@@ -113,9 +121,7 @@ fn lint() -> io::Result<()> {
     pnpm::run("lint", &[])?;
     pnpm::run("typecheck", &[])?;
     pnpm::xtask("definitions", &[])?;
-    pnpm::run("build", &[])?;
-    mdbook::build()?;
-    rustdoc::build()
+    pnpm::run("build", &[])
 }
 
 fn test() -> io::Result<()> {
@@ -134,9 +140,17 @@ fn generate() -> io::Result<()> {
     run(generate)
 }
 
-fn ci() -> io::Result<()> {
-    generate()?;
-    fmt(true)?;
+fn site() -> io::Result<()> {
+    mdbook::build()?;
+    rustdoc::build()
+}
+
+fn ci(prepared: bool) -> io::Result<()> {
+    if !prepared {
+        fmt(true)?;
+        generate()?;
+    }
+
     lint()?;
     test()
 }

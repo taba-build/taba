@@ -45,6 +45,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev
 
       - run: cargo xtask ci
+      - run: cargo xtask site
 
       - name: check for stale generated files
         run: test -z "$(git status --porcelain)" || { git status; git diff; exit 1; }
@@ -54,7 +55,7 @@ jobs:
         with:
           path: site/book
 
-  test:
+  platforms:
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +76,7 @@ jobs:
       # setup pnpm
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
 
-      - run: cargo xtask test
+      - run: cargo xtask ci --prepared
 
   beta:
     runs-on: ubuntu-26.04
@@ -103,7 +104,7 @@ jobs:
 
   ci:
     if: always() # GitHub counts a skipped required check as passed
-    needs: [linux, test]
+    needs: [linux, platforms]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
