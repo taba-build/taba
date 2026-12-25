@@ -27,4 +27,4 @@ runs:
 
     - name: install the packages
       shell: bash
-      run: sudo apt-get install --yes --no-install-recommends "$RUNNER_TEMP"/apt/archives/*.deb
+      run: sudo apt-get install --yes --no-install-recommends --no-download -o Dir::Cache="$RUNNER_TEMP/apt" "$RUNNER_TEMP"/apt/archives/*.deb
