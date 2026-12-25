@@ -52,6 +52,12 @@ export function array(override: Override): Override {
   return (value) => (Array.isArray(value) ? children : undefined);
 }
 
+/** A JavaScript array with a fixed length, for Rust types like tuples. */
+export function tuple(...overrides: readonly (Override | undefined)[]): Override {
+  const children: Children = { get: (index) => overrides[index as number] };
+  return (value) => (Array.isArray(value) ? children : undefined);
+}
+
 /** A JavaScript object with any string keys, for Rust types like `HashMap`. */
 export function record(override: Override): Override {
   const children = { get: () => override };
@@ -109,6 +115,19 @@ function both(a: Override, b: Override): Override {
       },
     };
   };
+}
+
+/**
+ * One of these, for Rust enums with `#[serde(tag = "...")]`.
+ *
+ * The tag says which, so a key only gets that variant's override.
+ */
+export function tagged(
+  tag: string,
+  variants: readonly (readonly [name: string, override: Override])[],
+): Override {
+  const overrides = new Map(variants);
+  return (value) => overrides.get(value?.[tag])?.(value);
 }
 
 /** For Rust types that contain themselves, like `struct Todo { subtasks: Vec<Todo> }`. */

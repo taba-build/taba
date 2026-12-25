@@ -7,6 +7,8 @@ import {
   number,
   object,
   record,
+  tagged,
+  tuple,
   union,
   write,
   type Override,
@@ -39,6 +41,10 @@ test("an array keeps its order", () => {
   expect(write([1, -0, 2], array(number))).toBe("[1,-0.0,2]");
 });
 
+test("a tuple's items each have their own override", () => {
+  expect(write([-0, -0], tuple(undefined, number))).toBe("[0,-0.0]");
+});
+
 test("map keys are escaped", () => {
   const changes = record(number);
   expect(write({ 'the "good" ore': -0 }, changes)).toBe(String.raw`{"the \"good\" ore":-0.0}`);
@@ -52,6 +58,17 @@ test("a union's variants can share a key", () => {
   const amount = union(object([["amount", bigint]]), object([["amount", number]]));
   expect(write({ amount: 5n }, amount)).toBe('{"amount":5}');
   expect(write({ amount: -0 }, amount)).toBe('{"amount":-0.0}');
+});
+
+test("a tagged enum's variants don't share overrides", () => {
+  const change = tagged("kind", [
+    // a `u32`, which Serde can't read from `-0.0`
+    ["Count", object([["by"]])],
+    ["Rate", object([["by", number]])],
+  ]);
+
+  expect(write({ kind: "Count", by: -0 }, change)).toBe('{"kind":"Count","by":0}');
+  expect(write({ kind: "Rate", by: -0 }, change)).toBe('{"kind":"Rate","by":-0.0}');
 });
 
 test("a flattened map leaves the declared keys alone", () => {
