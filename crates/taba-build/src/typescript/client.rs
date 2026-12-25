@@ -8,14 +8,14 @@ mod print;
 mod resolve;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt, io,
     path::{Path, PathBuf},
 };
 
 use taba::{
     __private::{
-        procedure::{self, ReplyShape},
+        procedure::{Declaration, ReplyShape},
         typescript::Shape,
     },
     Input, Output, Procedures,
@@ -44,7 +44,7 @@ const RPC: &str = "@taba-build/rpc";
 /// `Foo` is what `serde_json` writes for `Foo`, and `Foo.Input` is what it reads as `Foo`.
 pub struct TypeScript {
     dir: PathBuf,
-    procedures: Vec<Procedures>,
+    procedures: BTreeMap<String, Declaration>,
     types: Declarations,
     test_runners: BTreeSet<TestRunner>,
     transform: Option<Transform>,
@@ -84,7 +84,7 @@ impl TypeScript {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
-            procedures: Vec::new(),
+            procedures: BTreeMap::new(),
             types: Declarations::default(),
             test_runners: BTreeSet::new(),
             transform: None,
@@ -94,14 +94,14 @@ impl TypeScript {
     /// Adds `procedures`.
     pub fn package(mut self, procedures: Procedures) -> Self {
         for procedure in procedures.__declarations() {
-            if takes_request(procedure) {
+            if takes_request(&procedure) {
                 self.types.add(&Shape::Reference(procedure.named, &[]));
             }
             let (ReplyShape::Once(value) | ReplyShape::AsyncIter(value)) = procedure.reply;
             self.types.add(value);
             self.types.add(procedure.error);
+            self.procedures.insert((procedure.named)().path(), procedure);
         }
-        self.procedures.push(procedures);
         self
     }
 
@@ -164,7 +164,7 @@ impl TypeScript {
 }
 
 /// Whether a procedure's function takes its request, left out when it's always `null`.
-fn takes_request(procedure: &procedure::Declaration) -> bool {
+fn takes_request(procedure: &Declaration) -> bool {
     !matches!((procedure.named)().shape, Shape::Null)
 }
 

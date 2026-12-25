@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter, mem,
+    path::PathBuf,
 };
 
 use taba::__private::{
@@ -22,7 +23,7 @@ use super::{
         ts::{Comments, Ident, Ts},
     },
     MAP_FILE, RPC, SCRIPT_FILE,
-    resolve::{Modules, Refusal},
+    resolve::Refusal,
     takes_request,
 };
 
@@ -39,6 +40,68 @@ pub(super) enum File {
 
     /// An `index.d.ts`, and where each of its declarations comes from.
     Declarations { text: String, origins: Origins },
+}
+
+/// A Rust module's procedures, which get a directory of their own in the client.
+pub(super) struct Module<'a> {
+    /// Each name in its path, like `["game", "shop"]` for `game::shop`.
+    path: Vec<&'static str>,
+
+    /// Each procedure, by its function's name.
+    pub(super) procedures: BTreeMap<Ident<'a>, &'a procedure::Declaration>,
+}
+
+impl<'a> Module<'a> {
+    /// A module with no procedures.
+    pub(super) fn new(path: Vec<&'static str>) -> Self {
+        Self { path, procedures: BTreeMap::new() }
+    }
+
+    /// Its directory inside the client, like `game/shop`.
+    pub(super) fn dir(&self) -> PathBuf {
+        self.path.iter().collect()
+    }
+
+    /// Its `index.js`, a function calling each procedure through `@taba-build/rpc`.
+    pub(super) fn script(&self) -> File {
+        let allocator = Allocator::default();
+        let ts = Ts::new(&allocator);
+        let mut comments = Comments::default();
+        let mut body = vec![import_private(ts)];
+        for (&function, procedure) in &self.procedures {
+            body.push(caller(ts, &mut comments, function, procedure));
+        }
+        let program = ts.program(SourceType::mjs(), comments, body);
+        File::Script(Codegen::new().build(&program).code)
+    }
+
+    /// Its `index.d.ts`, declaring each procedure's function.
+    pub(super) fn declarations(&self) -> File {
+        let allocator = Allocator::default();
+        let mut printer = Printer::new(&allocator);
+        let ts = printer.ts;
+        let interfaces = self.procedures.values().map(|procedure| options(procedure));
+        let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
+        let names = names.into_iter().map(|(imported, local)| ts.specifier(imported.0, local));
+        let types = format!("{}{SCRIPT_FILE}", "../".repeat(self.path.len()));
+        let imports = [printer.import_types(&types), ts.import_type(names, RPC)];
+        let body = self
+            .procedures
+            .iter()
+            .map(|(&function, procedure)| signature(&mut printer, function, procedure))
+            .collect();
+
+        declarations_file(printer, imports, body)
+    }
+
+    /// `export { buy as "game::Buy" } from "../game/index.js";`.
+    ///
+    /// Primarily for the `test` directory.
+    fn exports(&self, ts: Ts<'a>) -> Statement<'a> {
+        let procedures = self.procedures.iter();
+        let names = procedures.map(|(&function, procedure)| (function, (procedure.named)().path()));
+        ts.export_from(names, &format!("../{}/{SCRIPT_FILE}", self.path.join("/")))
+    }
 }
 
 /// The client's `index.js`, exporting `@taba-build/rpc`'s `connect` as its default.
@@ -70,26 +133,6 @@ pub(super) fn types_file(
     if connects {
         imports.extend([import_private(ts), export_connect(ts)]);
     }
-
-    declarations_file(printer, imports, body)
-}
-
-/// A module's `index.d.ts`, declaring each of `procedures` against the types at `specifier`.
-pub(super) fn functions_file(
-    specifier: &str,
-    procedures: &BTreeMap<Ident, &procedure::Declaration>,
-) -> File {
-    let allocator = Allocator::default();
-    let mut printer = Printer::new(&allocator);
-    let ts = printer.ts;
-    let interfaces = procedures.values().map(|procedure| options(procedure));
-    let names: BTreeSet<_> = iter::once((Ident("Result"), RESULT)).chain(interfaces).collect();
-    let names = names.into_iter().map(|(imported, local)| ts.specifier(imported.0, local));
-    let imports = [printer.import_types(specifier), ts.import_type(names, RPC)];
-    let body = procedures
-        .iter()
-        .map(|(&function, procedure)| signature(&mut printer, function, procedure))
-        .collect();
 
     declarations_file(printer, imports, body)
 }
@@ -146,19 +189,6 @@ fn signature<'a>(
     ts.export(span, ts.declare_function(function, parameters, returned))
 }
 
-/// A module's `index.js`, a function calling each of `procedures` through `@taba-build/rpc`.
-pub(super) fn script(procedures: &BTreeMap<Ident, &procedure::Declaration>) -> File {
-    let allocator = Allocator::default();
-    let ts = Ts::new(&allocator);
-    let mut comments = Comments::default();
-    let mut body = vec![import_private(ts)];
-    for (&function, procedure) in procedures {
-        body.push(caller(ts, &mut comments, function, procedure));
-    }
-    let program = ts.program(SourceType::mjs(), comments, body);
-    File::Script(Codegen::new().build(&program).code)
-}
-
 /// `import { "private: ..." as $private } from "@taba-build/rpc/__private/0.0.2";`
 fn import_private(ts: Ts<'_>) -> Statement<'_> {
     let name = "private: not bound by semver, breaks every release. on purpose.";
@@ -212,29 +242,20 @@ fn options(procedure: &procedure::Declaration) -> (Ident<'static>, Ident<'static
     }
 }
 
-pub(super) fn procedures_script(modules: &Modules<'_>) -> File {
+pub(super) fn procedures_script(modules: &[Module]) -> File {
     let allocator = Allocator::default();
     let ts = Ts::new(&allocator);
-    let body = export_procedures(ts, modules);
+    let body = modules.iter().map(|module| module.exports(ts));
     let program = ts.program(SourceType::mjs(), Comments::default(), body);
     File::Script(Codegen::new().build(&program).code)
 }
 
-pub(super) fn procedures_file(modules: &Modules<'_>) -> File {
+pub(super) fn procedures_file(modules: &[Module]) -> File {
     let allocator = Allocator::default();
     let printer = Printer::new(&allocator);
-    let body = export_procedures(printer.ts, modules).collect();
+    let body = modules.iter().map(|module| module.exports(printer.ts)).collect();
 
     declarations_file(printer, [], body)
-}
-
-/// `export { buy as "game::Buy" } from "../game/index.js";`, for each module's procedures.
-fn export_procedures<'a>(ts: Ts<'a>, modules: &Modules<'a>) -> impl Iterator<Item = Statement<'a>> {
-    modules.iter().map(move |(module, procedures)| {
-        let names =
-            procedures.iter().map(|(&function, procedure)| (function, (procedure.named)().path()));
-        ts.export_from(names, &format!("../{}/{SCRIPT_FILE}", module.join("/")))
-    })
 }
 
 /// `export const mock = mocking(procedures);`

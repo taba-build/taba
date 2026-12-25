@@ -138,8 +138,8 @@ impl Procedures {
     }
 
     #[doc(hidden)]
-    pub fn __declarations(&self) -> &[Declaration] {
-        &self.declarations
+    pub fn __declarations(self) -> Vec<Declaration> {
+        self.declarations
     }
 }
 

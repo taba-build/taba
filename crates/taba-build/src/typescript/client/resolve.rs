@@ -6,23 +6,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use taba::{__private::procedure::Declaration, Procedures};
+use taba::__private::procedure::Declaration;
 
 use super::{
     super::ts::Ident,
     DECLARATIONS_FILE, RPC, SCRIPT_FILE, TypeScript,
     disk::{Change, Found},
     file::{
-        File, functions_file, mock_file, mock_script, procedures_file, procedures_script,
-        root_script, script, types_file,
+        File, Module, mock_file, mock_script, procedures_file, procedures_script, root_script,
+        types_file,
     },
 };
-
-/// A module's path, like `["game", "shop"]` for `game::shop`.
-type ModulePath<'a> = Vec<&'a str>;
-
-/// Each module's procedures, by the name TypeScript calls them.
-pub(super) type Modules<'a> = BTreeMap<ModulePath<'a>, BTreeMap<Ident<'a>, &'a Declaration>>;
 
 impl TypeScript {
     /// The client's files.
@@ -30,34 +24,7 @@ impl TypeScript {
     /// Every type goes in the client's `index.d.ts`, and each module with procedures gets an
     /// `index.js` and `index.d.ts` of its own.
     pub(super) fn files(&self, refusals: &mut BTreeSet<Refusal>) -> Vec<(PathBuf, File)> {
-        let mut modules = Modules::new();
-        let mut clashes = BTreeMap::new();
-        for declaration in self.procedures.iter().flat_map(Procedures::__declarations) {
-            let named = (declaration.named)();
-            let function = declaration.function;
-
-            if function.starts_with('$') {
-                refusals.insert(Refusal::Dollar { procedure: named.path(), function });
-                continue;
-            }
-
-            let Some(function) = Ident::new(function) else {
-                refusals.insert(Refusal::Name { procedure: named.path(), function });
-                continue;
-            };
-
-            let module = modules.entry(named.module()).or_default();
-            let first = module.entry(function).or_insert(declaration);
-            let first = (first.named)();
-            if first.name != named.name {
-                let clash = clashes.entry((named.module(), function));
-                clash.or_insert_with(|| BTreeSet::from([first.path()])).insert(named.path());
-            }
-        }
-        for ((_, function), procedures) in clashes {
-            refusals.insert(Refusal::Duplicate { procedures, function: function.0 });
-        }
-
+        let modules = self.modules(refusals);
         let connects = !modules.is_empty();
         let types = types_file(&self.types, connects, refusals);
         let mut files = vec![(self.dir.join(DECLARATIONS_FILE), types)];
@@ -65,29 +32,76 @@ impl TypeScript {
             files.push((self.dir.join(SCRIPT_FILE), root_script()));
         }
 
-        for (module, procedures) in &modules {
-            let mut dir = self.dir.clone();
-            dir.extend(module);
-            files.push((dir.join(SCRIPT_FILE), script(procedures)));
-            let specifier = format!("{}{SCRIPT_FILE}", "../".repeat(module.len()));
-            let functions = functions_file(&specifier, procedures);
-            files.push((dir.join(DECLARATIONS_FILE), functions));
+        for module in &modules {
+            let dir = self.dir.join(module.dir());
+            files.push((dir.join(SCRIPT_FILE), module.script()));
+            files.push((dir.join(DECLARATIONS_FILE), module.declarations()));
         }
 
         if !self.test_runners.is_empty() {
-            let dir = self.dir.join("test");
-            files.push((dir.join(SCRIPT_FILE), procedures_script(&modules)));
-            files.push((dir.join(DECLARATIONS_FILE), procedures_file(&modules)));
-            for &runner in &self.test_runners {
-                let dir = dir.join(runner.slug());
-                let package = format!("{RPC}/{}", runner.slug());
-                files.push((dir.join(SCRIPT_FILE), mock_script(&package)));
-                files.push((dir.join(DECLARATIONS_FILE), mock_file(&package)));
-            }
+            files.extend(self.test_files(&modules));
         }
 
         files
     }
+
+    /// The modules with procedures, refusing each name a module can't export.
+    fn modules(&self, refusals: &mut BTreeSet<Refusal>) -> Vec<Module<'_>> {
+        let mut modules = BTreeMap::new();
+        let mut clashes = BTreeMap::new();
+        for declaration in self.procedures.values() {
+            let function = match function_name(declaration) {
+                Ok(function) => function,
+                Err(refusal) => {
+                    refusals.insert(refusal);
+                    continue;
+                }
+            };
+
+            let named = (declaration.named)();
+            let module =
+                modules.entry(named.module()).or_insert_with(|| Module::new(named.module()));
+            if let Some(other) = module.procedures.insert(function, declaration) {
+                let other = (other.named)().path();
+                let clash = clashes.entry((named.module(), function));
+                clash.or_insert_with(|| BTreeSet::from([other])).insert(named.path());
+            }
+        }
+
+        for ((_, function), procedures) in clashes {
+            refusals.insert(Refusal::Duplicate { procedures, function: function.0 });
+        }
+
+        modules.into_values().collect()
+    }
+
+    /// The `test` directory, which exports every procedure and a mock for each test runner.
+    fn test_files(&self, modules: &[Module]) -> Vec<(PathBuf, File)> {
+        let dir = self.dir.join("test");
+        let mut files = vec![
+            (dir.join(SCRIPT_FILE), procedures_script(modules)),
+            (dir.join(DECLARATIONS_FILE), procedures_file(modules)),
+        ];
+        for runner in &self.test_runners {
+            let dir = dir.join(runner.slug());
+            let package = format!("{RPC}/{}", runner.slug());
+            files.push((dir.join(SCRIPT_FILE), mock_script(&package)));
+            files.push((dir.join(DECLARATIONS_FILE), mock_file(&package)));
+        }
+
+        files
+    }
+}
+
+/// The name a procedure's function exports as.
+fn function_name(declaration: &Declaration) -> Result<Ident<'static>, Refusal> {
+    let procedure = (declaration.named)().path();
+    let function = declaration.function;
+    if function.starts_with('$') {
+        return Err(Refusal::Dollar { procedure, function });
+    }
+
+    Ident::new(function).ok_or(Refusal::Name { procedure, function })
 }
 
 /// The changes that replace the files taba wrote with `files`.
