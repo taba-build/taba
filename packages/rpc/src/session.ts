@@ -1,6 +1,7 @@
 import type { AsyncIteratorOptions, CallOptions, Rejection, Result, Transport } from "./index.js";
 import type { serde_json, taba } from "#taba/index.js";
 import { overTransport } from "./wire.js";
+import { write } from "./write.js";
 
 type Outcome = taba.rpc.wire.Outcome;
 type Value = serde_json.value.Value;
@@ -39,11 +40,7 @@ export async function call<T, E = never>(
   request: Value,
   options?: CallOptions,
 ): Promise<Result<T, E>> {
-  return result(
-    await until(options?.signal, () =>
-      session().call(name, JSON.stringify(request ?? null), options),
-    ),
-  );
+  return result(await until(options?.signal, () => session().call(name, write(request), options)));
 }
 
 /** Iterates the procedure `name`'s replies. */
@@ -52,7 +49,7 @@ export async function* asyncIterator<T, E = never>(
   request: Value,
   options: AsyncIteratorOptions,
 ): AsyncGenerator<Result<T, E>, void, undefined> {
-  const outcomes = session().asyncIterator(name, JSON.stringify(request ?? null), options);
+  const outcomes = session().asyncIterator(name, write(request), options);
   try {
     for (;;) {
       const next = await until(options.signal, () => outcomes.next());
