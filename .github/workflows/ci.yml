@@ -165,8 +165,8 @@ jobs:
       # setup rust
       - run: rustup toolchain install --no-self-update
 
-      # setup tauri
-      - run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev
+      # setup tauri (no cache for releases)
+      - run: sudo apt-get update --error-on=any && sudo apt-get install --yes libwebkit2gtk-4.1-dev
 
       - name: check the tag matches the crates' version
         run: test "$GITHUB_REF_NAME" = "v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "taba") | .version')"
