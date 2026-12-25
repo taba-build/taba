@@ -132,7 +132,10 @@ export function tagged(
 
 /** For Rust types that contain themselves, like `struct Todo { subtasks: Vec<Todo> }`. */
 export function lazy(override: () => Override): Override {
-  return (value) => override()(value);
+  let built: Override | undefined;
+
+  // runs for every value, so only build the override once
+  return (value) => (built ??= override())(value);
 }
 
 /** Writes `request`, through its type's `override` if it has one. */
