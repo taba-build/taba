@@ -1,0 +1,30 @@
+# Installing from apt every run is slow and sometimes fails, so we cache the packages.
+# They still update with GitHub's runner image, roughly weekly: https://github.com/actions/runner-images#image-releases
+name: webkit
+description: Install the webkit headers Tauri needs on Linux
+
+runs:
+  using: composite
+  steps:
+    - name: get the runner image's version
+      id: runner
+      shell: bash
+      run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+    - name: restore the packages
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt/archives/*.deb
+        key: webkit-${{ steps.runner.outputs.image }}
+
+    - name: download the packages if not cached
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        sudo apt-get update --error-on=any
+        sudo apt-get install --yes --no-install-recommends --download-only -o Dir::Cache="$RUNNER_TEMP/apt" libwebkit2gtk-4.1-dev
+
+    - name: install the packages
+      shell: bash
+      run: sudo apt-get install --yes --no-install-recommends "$RUNNER_TEMP"/apt/archives/*.deb

@@ -42,7 +42,7 @@ jobs:
           tool: mdbook@0.5.4
 
       # setup tauri
-      - run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev
+      - uses: ./.github/actions/webkit
 
       - run: cargo xtask ci
       - run: cargo xtask site
@@ -98,7 +98,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
 
       # setup tauri
-      - run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev
+      - uses: ./.github/actions/webkit
 
       - run: cargo xtask test
 
