@@ -16,6 +16,7 @@
   "files": [/* only references */],
   "references": [
     { "path": "packages/rpc" },
+    { "path": "packages/rpc/tsconfig.test.json" },
     { "path": "crates/taba-build" },
     { "path": "xtask" },
     { "path": "xtask/generate/conformance" }

@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "src",
+    "!**/*.test.*",
     "LICENSE-APACHE",
     "LICENSE-MIT"
   ],
@@ -27,6 +28,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc",
+    "test": "vitest run",
     "prepack": "pnpm run build"
   },
   "devDependencies": {
