@@ -364,7 +364,7 @@ fn procedures() -> Procedures {
 }
 
 /// Where [`client`] writes, from the repo root.
-pub(crate) const CLIENT: &str = "xtask/generate/conformance/client";
+const CLIENT: &str = "xtask/generate/conformance/client";
 
 pub(crate) fn client() -> TypeScript {
     TypeScript::new(CLIENT)

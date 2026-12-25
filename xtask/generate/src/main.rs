@@ -3,7 +3,6 @@
 mod game;
 
 use std::{
-    collections::BTreeSet,
     fmt::{self, Display},
     fs,
     io::{self, Error, Write},
@@ -41,12 +40,7 @@ fn main() -> io::Result<()> {
         client.transform(formatted).write().map_err(Error::other)?;
     }
 
-    let clients = [WIRE, game::CLIENT].map(|dir| format!("{dir}/**"));
-    let files = [CASES, ROUND_TRIPS];
-    let paths: BTreeSet<_> = clients.iter().map(String::as_str).chain(files).collect();
-    let lines: String = paths.iter().map(|path| format!("{path} linguist-generated\n")).collect();
-    let attributes = format!("# written by `cargo xtask generate`\n{lines}");
-    write(Path::new(".gitattributes"), attributes.as_bytes())
+    Ok(())
 }
 
 /// Writes `contents` to `path` if they changed.
