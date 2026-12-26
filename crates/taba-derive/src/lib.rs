@@ -436,7 +436,7 @@ struct Json<'a> {
 impl Json<'_> {
     fn apply_attrs(self, shape: Tokens) -> Tokens {
         match self.allows_precision_loss {
-            true => quote!(_taba::Shape::AllowPrecisionLoss(&#shape)),
+            true => quote!(_taba::Shape::Marked(_taba::Mark::AllowPrecisionLoss, &#shape)),
             false => shape,
         }
     }

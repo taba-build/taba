@@ -90,9 +90,7 @@ impl Declarations {
                 }
                 self.add_all(*arguments);
             }
-            Shape::AllowPrecisionLoss(item) | Shape::Array(item) | Shape::Record(item) => {
-                self.add(item)
-            }
+            Shape::Marked(_, item) | Shape::Array(item) | Shape::Record(item) => self.add(item),
             Shape::Tuple(items) | Shape::Union(items) | Shape::Untagged(items) => {
                 self.add_all(*items)
             }
@@ -155,7 +153,7 @@ struct Printer<'a> {
     comments: Comments,
     origins: Origins,
 
-    /// The prelude aliases its objects with [parts](Rest::Parts) go through.
+    /// The prelude aliases it uses.
     prelude: BTreeSet<Ident<'static>>,
 }
 
@@ -169,7 +167,7 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// The finished file, holding `imports`, the prelude it uses, then `body`.
+    /// The finished file, with only the prelude aliases it uses.
     fn finish(
         self,
         imports: impl IntoIterator<Item = Statement<'a>>,
@@ -246,7 +244,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         match shape {
             Shape::Boolean => ts.boolean(),
             Shape::Integer | Shape::BigInt | Shape::Float | Shape::Number => ts.number(),
-            Shape::AllowPrecisionLoss(shape) => self.ty(shape),
+            Shape::Marked(_, shape) => self.ty(shape),
             Shape::String => ts.string(),
             Shape::Null => ts.null(),
             Shape::Never => ts.never(),
@@ -312,7 +310,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
 
     fn union(&mut self, members: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
-        let mut members = flat(members);
+        let mut members: Vec<_> = members.iter().flat_map(flat).collect();
 
         // so `T | never` prints as `T`
         members.retain(|member| !is_never(member));
@@ -339,14 +337,14 @@ impl<'p, 'a> Declaring<'p, 'a> {
         }))
     }
 
-    /// `$.app.foo.Bar`, then `.Input` for an input, then its arguments.
+    /// `$.app.foo.Bar<...>`, or `$.app.foo.Bar.Input<...>` for an input.
     fn reference(&mut self, referenced: &Named, arguments: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
         ts.qualified(TYPES, path(referenced), arguments.iter().map(|argument| self.ty(argument)))
     }
 }
 
-/// `named`'s namespaces and name, like `app.foo.Bar`, then `.Input` for an input.
+/// Where TypeScript finds `named`, like `app.foo.Bar`, or `app.foo.Bar.Input` for an input.
 fn path(named: &Named) -> Vec<&'static str> {
     let input = (named.direction == Direction::Input).then_some(INPUT.0);
     let mut path = named.module();
@@ -355,18 +353,13 @@ fn path(named: &Named) -> Vec<&'static str> {
     path
 }
 
-/// A union's `members`, with an inner union's own members in its place.
-fn flat(members: &[Shape]) -> Vec<&Shape> {
-    let mut shapes = vec![];
-    for member in members {
-        match member {
-            Shape::Union(inner) | Shape::AllowPrecisionLoss(Shape::Union(inner)) => {
-                shapes.extend(flat(inner))
-            }
-            member => shapes.push(member),
-        }
+/// Flattens nested unions, so they print as one.
+fn flat(shape: &Shape) -> Vec<&Shape> {
+    match shape {
+        Shape::Union(members) => members.iter().flat_map(flat).collect(),
+        Shape::Marked(_, shape) => flat(shape),
+        shape => vec![shape],
     }
-    shapes
 }
 
 /// Whether `shape` is `never`, or an object with a `never` part.
@@ -374,7 +367,7 @@ fn is_never(shape: &Shape) -> bool {
     match shape {
         Shape::Never => true,
         Shape::Object(object) => has_never_part(object),
-        Shape::AllowPrecisionLoss(shape) => is_never(shape),
+        Shape::Marked(_, shape) => is_never(shape),
         _ => false,
     }
 }

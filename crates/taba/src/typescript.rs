@@ -25,8 +25,8 @@ use core::{fmt::Debug, hash::Hash, marker::PhantomData};
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        Direction, HoldsBigInt, Input, Location, Lossless, Named, Object, Optionality, Output,
-        Parameter, Placeholder, Property, Request, Rest, Shape, Variant,
+        Direction, HoldsBigInt, Input, Location, Lossless, Mark, Named, Object, Optionality,
+        Output, Parameter, Placeholder, Property, Request, Rest, Shape, Variant,
     };
 }
 
@@ -43,7 +43,7 @@ pub enum Shape {
     /// [`Number.MAX_SAFE_INTEGER`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER
     Integer,
 
-    /// An integer that needs a `bigint` to stay exact.
+    /// An integer that can be too big for `number`, like a `u64`.
     BigInt,
 
     /// A float, which can be `-0`.
@@ -54,10 +54,8 @@ pub enum Shape {
     /// Any JSON number, integer or float.
     Number,
 
-    /// A field or type with `#[taba(allow_precision_loss)]`.
-    ///
-    /// Each [`Shape::BigInt`] in it is a `number`, which rounds past 2<sup>53</sup>.
-    AllowPrecisionLoss(&'static Shape),
+    /// A marked field or type.
+    Marked(Mark, &'static Shape),
 
     /// `string`.
     String,
@@ -110,9 +108,9 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// Whether it holds a [`Shape::BigInt`] without `#[taba(allow_precision_loss)]`.
+    /// Whether JavaScript could round one of its integers.
     ///
-    /// The derives refuse one, since a `number` can't hold every 64-bit integer.
+    /// If so, a field or type needs `#[taba(allow_precision_loss)]` to compile.
     pub const fn holds_bigint(&self) -> bool {
         match self {
             Shape::BigInt => true,
@@ -142,7 +140,7 @@ impl Shape {
             | Shape::Integer
             | Shape::Float
             | Shape::Number
-            | Shape::AllowPrecisionLoss(_)
+            | Shape::Marked(Mark::AllowPrecisionLoss, _)
             | Shape::String
             | Shape::Null
             | Shape::Never
@@ -162,6 +160,16 @@ const fn any_bigint(shapes: &[Shape]) -> bool {
     }
 
     false
+}
+
+/// A `#[taba(...)]` attribute on a field or type.
+#[derive(Clone, Copy, Debug)]
+pub enum Mark {
+    /// `#[taba(allow_precision_loss)]`.
+    ///
+    /// Integers like `u64` can go past 2<sup>53</sup>, where JavaScript's `number` starts rounding.
+    /// This allows them anyway.
+    AllowPrecisionLoss,
 }
 
 /// An object's keys.
@@ -279,7 +287,7 @@ pub struct Named {
     /// Each `///` line is one value, still led by the space after the slashes.
     pub docs: &'static [&'static str],
 
-    /// Which derive built it.
+    /// Which way its JSON goes.
     pub direction: Direction,
 
     /// Its name in the Rust source, or `None` for a type from taba or another crate's macro.
@@ -312,13 +320,13 @@ impl Named {
     }
 }
 
-/// Which derive built a [`Named`].
+/// Which way a type's JSON goes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Direction {
-    /// [`Output`]'s.
+    /// [`serde_json`](::serde_json) writes it.
     Output,
 
-    /// [`Input`]'s.
+    /// [`serde_json`](::serde_json) reads it.
     Input,
 }
 
@@ -528,7 +536,7 @@ impl<const N: usize> Key for Parameter<N> {}
 #[derive(Debug)]
 pub struct HoldsBigInt<const HOLDS: bool>;
 
-/// What the derive requires of a field or type.
+/// A field or type whose integers JavaScript won't round, unless it's allowed to.
 #[diagnostic::on_unimplemented(
     message = "this type holds a 64-bit integer",
     label = "rounds past 2^53 in JavaScript",
