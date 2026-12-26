@@ -143,6 +143,12 @@ impl Declarations {
     }
 }
 
+/// A declarations file, and where each of its declarations comes from.
+struct DeclarationsFile<'a> {
+    program: Program<'a>,
+    origins: Origins,
+}
+
 /// A declarations file as it's built, and what every declaration in it shares.
 struct Printer<'a> {
     ts: Ts<'a>,
@@ -164,17 +170,18 @@ impl<'a> Printer<'a> {
     }
 
     /// The finished file, holding `imports`, the prelude it uses, then `body`.
-    fn program(
+    fn finish(
         self,
         imports: impl IntoIterator<Item = Statement<'a>>,
         body: Vec<Statement<'a>>,
-    ) -> Program<'a> {
+    ) -> DeclarationsFile<'a> {
         let ts = self.ts;
         let prelude = ts.prelude(&self.prelude);
         let prelude =
             (!prelude.is_empty()).then(|| ts.declare_namespace(PRELUDE, &[], prelude).into());
         let statements = imports.into_iter().chain(prelude).chain(body);
-        ts.program(SourceType::d_ts(), self.comments, statements)
+        let program = ts.program(SourceType::d_ts(), self.comments, statements);
+        DeclarationsFile { program, origins: self.origins }
     }
 
     /// `import type * as $ from "{specifier}";`.

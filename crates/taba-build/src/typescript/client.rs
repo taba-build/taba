@@ -6,7 +6,7 @@ mod resolve;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env, fmt, fs,
     path::Path,
 };
 
@@ -18,10 +18,10 @@ use taba::{
     },
     Input, Output, Procedures,
 };
-use taba_rolldown::oxc::allocator::Allocator;
+use taba_rolldown::oxc::{allocator::Allocator, ast::ast::Program, codegen::Codegen};
 
 pub use self::error::WriteError;
-use self::file::File;
+use self::file::Files;
 use super::{Declarations, Origins, ts::Ts};
 
 /// The first line of each script and declarations file.
@@ -42,6 +42,22 @@ const CLIENT_DIR: &str = "taba";
 
 /// Platform-independent client paths, e.g. `app/todos/index.js`.
 type ClientPath = String;
+
+/// A directory in the client, e.g. `["app", "todos"]`, or `[]` for the root.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Dir(Vec<&'static str>);
+
+impl Dir {
+    fn file(&self, name: &str) -> ClientPath {
+        [&self.0, &[name][..]].concat().join("/")
+    }
+}
+
+impl fmt::Display for Dir {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.join("/"))
+    }
+}
 
 /// `client.json`, which `taba sync` reads to bring the TypeScript beside it into a frontend.
 #[derive(Debug, Serialize, Output)]
@@ -131,19 +147,23 @@ impl TypeScript {
         let allocator = Allocator::default();
         let files = self.files(Ts::new(&allocator))?;
 
+        let bindings = out.join("bindings");
         let mut scripts = Vec::new();
-        let mut declarations = BTreeMap::new();
-        for (path, file) in files {
-            write(&out.join("bindings").join(&path), &format!("{HEADER}\n{file}"))?;
-            match file {
-                File::Script(_) => scripts.push(path),
-                File::Declarations { origins, .. } => {
-                    declarations.insert(path, origins);
-                }
+        let mut origins = BTreeMap::new();
+        for (dir, Files { script, declarations }) in files {
+            if let Some(script) = script {
+                let path = dir.file(FILE_SCRIPT);
+                write(&bindings.join(&path), &print(&script))?;
+                scripts.push(path);
             }
+
+            let path = dir.file(FILE_DECLARATIONS);
+            let code = print(&declarations.program);
+            write(&bindings.join(&path), &format!("{code}//# sourceMappingURL={FILE_MAP}\n"))?;
+            origins.insert(path, declarations.origins);
         }
 
-        let client = Client { version: env!("CARGO_PKG_VERSION"), scripts, declarations };
+        let client = Client { version: env!("CARGO_PKG_VERSION"), scripts, declarations: origins };
         let json = serde_json::to_string(&client).expect("derived impls with string keys");
         write(&out.join("client.json"), &json)?;
 
@@ -156,6 +176,10 @@ impl TypeScript {
 /// Whether a procedure's function takes its request, left out when it's always `null`.
 fn takes_request(procedure: &Declaration) -> bool {
     !matches!((procedure.named)().shape, Shape::Null)
+}
+
+fn print(program: &Program) -> String {
+    format!("{HEADER}\n{}", Codegen::new().build(program).code)
 }
 
 fn write(path: &Path, text: &str) -> Result<(), WriteError> {

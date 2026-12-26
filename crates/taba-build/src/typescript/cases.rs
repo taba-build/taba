@@ -102,7 +102,7 @@ impl fmt::Display for Cases {
         let allocator = Allocator::default();
         let printer = Printer::new(Ts::new(&allocator));
         let import = printer.import_types(self.specifier);
-        f.write_str(&Codegen::new().build(&printer.program([import], Vec::new())).code)?;
+        f.write_str(&Codegen::new().build(&printer.finish([import], Vec::new()).program).code)?;
 
         for group in &self.groups {
             write!(f, "\n{group}")?;

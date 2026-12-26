@@ -3,26 +3,22 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
-    path::{Path, PathBuf},
 };
 
 use taba::__private::procedure::Declaration;
 
 use super::{
     super::ts::{Ident, Ts},
-    ClientPath, FILE_DECLARATIONS, FILE_SCRIPT, TypeScript, WriteError,
-    file::{File, Module, procedures_file, procedures_script, root_script, types_file},
+    Dir, TypeScript, WriteError,
+    file::{Files, Module, root_files, test_files},
 };
 
 impl TypeScript {
-    /// The client's files.
+    /// The client's files, by directory.
     ///
     /// Every type goes in the client's `index.d.ts`, and each module with procedures gets an
     /// `index.js` and `index.d.ts` of its own.
-    pub(super) fn files<'a>(
-        &self,
-        ts: Ts<'a>,
-    ) -> Result<BTreeMap<ClientPath, File<'a>>, WriteError> {
+    pub(super) fn files<'a>(&self, ts: Ts<'a>) -> Result<BTreeMap<Dir, Files<'a>>, WriteError> {
         let mut refusals = BTreeSet::new();
         for name in self.types.crates() {
             if Ident::new(name).is_none() {
@@ -31,21 +27,17 @@ impl TypeScript {
         }
 
         let modules = self.modules(&mut refusals);
-        let connects = !modules.is_empty();
-        let types = types_file(ts, &self.types, connects);
-        let mut files = BTreeMap::from([(FILE_DECLARATIONS.to_owned(), types)]);
-        if connects {
-            files.insert(FILE_SCRIPT.to_owned(), root_script(ts));
-        }
-
+        let root = root_files(ts, &self.types, !modules.is_empty());
+        let mut files = BTreeMap::from([(Dir::default(), root)]);
         for module in &modules {
-            let dir = module.dir();
-            files.insert(format!("{dir}/{FILE_SCRIPT}"), module.script(ts));
-            files.insert(format!("{dir}/{FILE_DECLARATIONS}"), module.declarations(ts));
+            files.insert(module.dir.clone(), module.files(ts));
         }
 
         if !self.test_runners.is_empty() {
-            files.extend(self.test_files(ts, &modules));
+            files.insert(Dir(vec!["test"]), test_files(ts, &modules));
+            for runner in &self.test_runners {
+                files.insert(Dir(vec!["test", runner.slug()]), runner.files(ts));
+            }
         }
 
         refuse_folded(files.keys(), &mut refusals);
@@ -70,11 +62,11 @@ impl TypeScript {
             };
 
             let named = (declaration.named)();
-            let module =
-                modules.entry(named.module()).or_insert_with(|| Module::new(named.module()));
+            let dir = Dir(named.module());
+            let module = modules.entry(dir.clone()).or_insert_with(|| Module::new(dir.clone()));
             if let Some(other) = module.procedures.insert(function, declaration) {
                 let other = (other.named)().path();
-                let clash = clashes.entry((named.module(), function));
+                let clash = clashes.entry((dir, function));
                 clash.or_insert_with(|| BTreeSet::from([other])).insert(named.path());
             }
         }
@@ -84,21 +76,6 @@ impl TypeScript {
         }
 
         modules.into_values().collect()
-    }
-
-    /// The `test` directory, which exports every procedure and a mock for each test runner.
-    fn test_files<'a>(&self, ts: Ts<'a>, modules: &[Module]) -> Vec<(ClientPath, File<'a>)> {
-        let mut files = vec![
-            (format!("test/{FILE_SCRIPT}"), procedures_script(ts, modules)),
-            (format!("test/{FILE_DECLARATIONS}"), procedures_file(ts, modules)),
-        ];
-        for runner in &self.test_runners {
-            let dir = format!("test/{}", runner.slug());
-            files.push((format!("{dir}/{FILE_SCRIPT}"), runner.mock_script(ts)));
-            files.push((format!("{dir}/{FILE_DECLARATIONS}"), runner.mock_declarations(ts)));
-        }
-
-        files
     }
 }
 
@@ -113,16 +90,16 @@ fn function_name(declaration: &Declaration) -> Result<Ident<'static>, Refusal> {
     Ident::new(function).ok_or(Refusal::Name { procedure, function })
 }
 
-/// Refuses paths that differ only in casing, so every platform behaves the same.
-fn refuse_folded<'a>(
-    files: impl Iterator<Item = &'a ClientPath>,
-    refusals: &mut BTreeSet<Refusal>,
-) {
+/// Refuses directories that differ only in casing, so every platform behaves the same.
+fn refuse_folded<'a>(dirs: impl Iterator<Item = &'a Dir>, refusals: &mut BTreeSet<Refusal>) {
     let mut names = BTreeMap::new();
-    for path in files.flat_map(|file| Path::new(file).ancestors()) {
-        let first = *names.entry(path.to_string_lossy().to_lowercase()).or_insert(path);
-        if first.file_name() != path.file_name() {
-            refusals.insert(Refusal::Folded([first, path].map(Path::to_path_buf)));
+    for Dir(path) in dirs {
+        for end in 1..=path.len() {
+            let dir = Dir(path[..end].to_vec());
+            let first = names.entry(dir.to_string().to_lowercase()).or_insert_with(|| dir.clone());
+            if first.0.last() != dir.0.last() {
+                refusals.insert(Refusal::Folded([first.clone(), dir]));
+            }
         }
     }
 }
@@ -134,7 +111,7 @@ pub(super) enum Refusal {
     Dollar { procedure: String, function: &'static str },
     Duplicate { procedures: BTreeSet<String>, function: &'static str },
     Crate(&'static str),
-    Folded([PathBuf; 2]),
+    Folded([Dir; 2]),
 }
 
 impl fmt::Display for Refusal {
@@ -160,7 +137,6 @@ impl fmt::Display for Refusal {
             }
             Self::Crate(name) => write!(f, "crate `{name}`: can't name a namespace in the client"),
             Self::Folded([first, second]) => {
-                let (first, second) = (first.display(), second.display());
                 write!(f, "{first}, {second}: taba would write both, which differ only in casing")
             }
         }
