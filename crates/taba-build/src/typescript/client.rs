@@ -178,7 +178,16 @@ impl TypeScript {
 
 /// Whether a procedure's function takes its request, left out when it's always `null`.
 fn takes_request(procedure: &Declaration) -> bool {
-    !matches!((procedure.named)().shape, Shape::Null)
+    !is_null(&(procedure.named)().shape)
+}
+
+fn is_null(shape: &Shape) -> bool {
+    match shape {
+        Shape::Null => true,
+        Shape::Marked(_, shape) => is_null(shape),
+        Shape::Reference(named, _) => is_null(&named().shape),
+        _ => false,
+    }
 }
 
 fn print(program: &Program) -> String {
