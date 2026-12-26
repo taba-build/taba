@@ -164,7 +164,7 @@ fn signature<'a>(
     let span = printer.comments.jsdoc(named.docs);
     printer.origin(function.0.to_owned(), named.location);
 
-    // only a type's own declaration holds parameters or parts, so any `named` prints these
+    // prints the request and reply types
     let mut types = Declaring::new(printer, named);
 
     let request = takes_request(procedure).then(|| {

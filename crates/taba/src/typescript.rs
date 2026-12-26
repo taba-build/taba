@@ -193,7 +193,7 @@ impl Object {
         }
 
         match self.rest {
-            Rest::Parts(parts) => any_bigint(parts),
+            Rest::Flattened(shapes) => any_bigint(shapes),
             Rest::Ignored | Rest::Rejected => false,
         }
     }
@@ -221,11 +221,11 @@ pub enum Rest {
     /// Rejects them, under `deny_unknown_fields`.
     Rejected,
 
-    /// They're the keys of these parts.
+    /// They're the keys of these flattened shapes.
     ///
-    /// A part is a `#[serde(flatten)]` field, or an internally tagged newtype variant's value. A
+    /// Each is a `#[serde(flatten)]` field, or an internally tagged newtype variant's value. A
     /// `null` adds none, which is what a flattened `None` writes.
-    Parts(&'static [Shape]),
+    Flattened(&'static [Shape]),
 }
 
 /// One key of an [`Object`].

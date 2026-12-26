@@ -850,7 +850,7 @@ impl<'a> Expander<'a> {
             return keys(properties, self.rest());
         }
         let shapes = flattened.iter().map(|field| self.flattened(field));
-        keys(properties, quote!(_taba::Rest::Parts(&[#(#shapes),*])))
+        keys(properties, quote!(_taba::Rest::Flattened(&[#(#shapes),*])))
     }
 
     /// The `Rest` of an object no field flattens into.
@@ -958,7 +958,7 @@ impl<'a> Expander<'a> {
             Style::Struct => self.struct_object(None, &variant.fields),
             Style::Newtype => {
                 let inner = self.direction.tagged(self.taba.json(&variant.fields[0]));
-                keys([], quote!(_taba::Rest::Parts(&[#inner])))
+                keys([], quote!(_taba::Rest::Flattened(&[#inner])))
             }
             Style::Tuple => {
                 unreachable!("serde_derive_internals refuses tuple variants under internal tagging")

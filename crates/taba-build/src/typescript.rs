@@ -108,8 +108,8 @@ impl Declarations {
 
     fn add_object(&mut self, object: &Object) {
         self.add_all(object.properties.iter().map(|property| &property.shape));
-        if let Rest::Parts(parts) = object.rest {
-            self.add_all(parts);
+        if let Rest::Flattened(shapes) = object.rest {
+            self.add_all(shapes);
         }
     }
 
@@ -282,7 +282,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         }
     }
 
-    /// `{ ... }`, or `$flatten.Output<{ ... }, [...]>` with [flattened keys](Rest::Parts).
+    /// `{ ... }`, or `$flatten.Output<{ ... }, [...]>` with [flattened keys](Rest::Flattened).
     fn object(&mut self, properties: Vec<TSSignature<'a>>, rest: &Rest) -> TSType<'a> {
         let ts = self.file.ts;
 
@@ -292,15 +292,15 @@ impl<'p, 'a> Declaring<'p, 'a> {
             false => ts.type_literal(properties),
         };
 
-        let Rest::Parts(parts) = rest else {
+        let Rest::Flattened(shapes) = rest else {
             return declared;
         };
-        let parts = ts.tuple(parts.iter().map(|part| self.ty(part)));
+        let flattened = ts.tuple(shapes.iter().map(|shape| self.ty(shape)));
         let merge = match self.named.direction {
             Direction::Input => "Input",
             Direction::Output => "Output",
         };
-        self.file.utility(Utility::Flatten, merge, [declared, parts])
+        self.file.utility(Utility::Flatten, merge, [declared, flattened])
     }
 
     fn properties(&mut self, properties: &[Property]) -> Vec<TSSignature<'a>> {
@@ -342,7 +342,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         let ts = self.file.ts;
 
         // so `A | $flatten.Output<{ kind: "B" }, [never]>` prints as `A`
-        let variants = variants.iter().filter(|variant| !has_never_part(&variant.object));
+        let variants = variants.iter().filter(|variant| !flattens_never(&variant.object));
 
         ts.union(variants.map(|variant| {
             self.file.origin(self.key(tag), variant.location);
@@ -378,17 +378,17 @@ fn flat(shape: &Shape) -> Vec<&Shape> {
     }
 }
 
-/// Whether `shape` is `never`, or an object with a `never` part.
+/// Whether `shape` is `never`, or an object that flattens one.
 fn is_never(shape: &Shape) -> bool {
     match shape {
         Shape::Never => true,
-        Shape::Object(object) => has_never_part(object),
+        Shape::Object(object) => flattens_never(object),
         Shape::Marked(_, shape) => is_never(shape),
         _ => false,
     }
 }
 
-/// Parts are intersected, so one `never` part makes the whole object `never`.
-fn has_never_part(object: &Object) -> bool {
-    matches!(object.rest, Rest::Parts(parts) if parts.iter().any(is_never))
+/// Flattened shapes are intersected, so one `never` makes the whole object `never`.
+fn flattens_never(object: &Object) -> bool {
+    matches!(object.rest, Rest::Flattened(shapes) if shapes.iter().any(is_never))
 }
