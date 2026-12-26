@@ -5,7 +5,7 @@ import { version } from "./version.ts";
 
 type Client = taba_build.typescript.client.Client;
 export type Location = taba.typescript.Location;
-export type Origin = taba_build.typescript.Origin;
+export type Origins = Client["declarations"][string];
 
 export async function readClient(taba: string): Promise<Client> {
   const json = await readFile(join(taba, "client.json"), "utf8");

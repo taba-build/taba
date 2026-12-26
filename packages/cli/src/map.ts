@@ -1,12 +1,8 @@
 import { addSegment, GenMapping, toEncodedMap } from "@jridgewell/gen-mapping";
-import { parseSync, Visitor } from "oxc-parser";
-import type { Location, Origin } from "./client.ts";
+import { parseSync, type PropertyKey, Visitor } from "oxc-parser";
+import type { Location, Origins } from "./client.ts";
 
-export function map(
-  text: string,
-  origins: Record<string, Origin>,
-  source: (at: Location) => string,
-): string {
+export function map(text: string, origins: Origins, source: (at: Location) => string): string {
   const map = new GenMapping({ file: "index.d.ts" });
   const lineStarts = lineStartOffsets(text);
   const position = (offset: number) => {
@@ -24,23 +20,34 @@ export function map(
     addSegment(map, ...position(offset), source(at), at.line - 1, at.column - 1);
   };
 
+  // union members can share a key, so each use of a name takes its next location
+  const unused = new Map(Object.entries(origins).map(([name, uses]) => [name, uses.values()]));
+  const next = (name: string) => unused.get(name)?.next().value;
+
   const namespaces: string[] = [];
-  let keys: ArrayIterator<Location | null> | undefined;
+  let names: string[] = [];
   new Visitor({
     ExportNamedDeclaration({ start, declaration }) {
       if (!declaration || !("id" in declaration) || declaration.id?.type !== "Identifier") return;
 
       const { id } = declaration;
-      const fullName = [...namespaces, id.name].join(".");
-      const origin = origins[fullName];
-      keys = origin?.keys.values();
+      const name = [...namespaces, id.name].join(".");
+      const at = next(name);
+      names = [name];
 
       // go-to-definition only lands on the Rust type if `export` and the name both link to it
-      link(start, origin?.name);
-      link(id.start, origin?.name);
+      link(start, at);
+      link(id.start, at);
     },
     TSPropertySignature({ key }) {
-      link(key.start, keys?.next().value);
+      // taba only writes keys inside exported types
+      const name = keyName(names.at(-1)!, text, key);
+
+      names.push(name);
+      link(key.start, next(name));
+    },
+    "TSPropertySignature:exit"() {
+      names.pop();
     },
     TSModuleDeclaration({ id }) {
       namespaces.push(text.slice(id.start, id.end));
@@ -51,6 +58,14 @@ export function map(
   }).visit(parseSync("index.d.ts", text).program);
 
   return JSON.stringify(toEncodedMap(map));
+}
+
+/** The name of `key` inside `outer`, like `app.Buy:item`. */
+function keyName(outer: string, text: string, key: PropertyKey): string {
+  // quoted keys
+  const name = key.type === "Literal" ? key.value : text.slice(key.start, key.end);
+
+  return `${outer}:${name}`;
 }
 
 function lineStartOffsets(text: string): number[] {

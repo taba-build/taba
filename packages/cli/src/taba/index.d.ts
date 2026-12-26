@@ -19,14 +19,6 @@ declare namespace taba.typescript {
     column: number;
   };
 }
-declare namespace taba_build.typescript {
-  /** Where a declaration's name and keys are in the Rust source. */
-  export type Origin = {
-    name: $.taba.typescript.Location;
-    /** One per property key, in print order. */
-    keys: ($.taba.typescript.Location | null)[];
-  };
-}
 declare namespace taba_build.typescript.client {
   /** `client.json`, which `taba sync` reads to bring the TypeScript beside it into a frontend. */
   export type Client = {
@@ -35,7 +27,7 @@ declare namespace taba_build.typescript.client {
     /** Only these get a map back to Rust. */
     declarations: {
       [key: string]: {
-        [key: string]: $.taba_build.typescript.Origin;
+        [key: string]: ($.taba.typescript.Location | null)[];
       };
     };
   };

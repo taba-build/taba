@@ -5,14 +5,11 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
+    mem,
 };
 
-use serde::Serialize;
-use taba::{
-    __private::typescript::{
-        Direction, Location, Named, Object, Optionality, Property, Rest, Shape, Variant,
-    },
-    Output,
+use taba::__private::typescript::{
+    Direction, Location, Named, Object, Optionality, Property, Rest, Shape, Variant,
 };
 use taba_rolldown::oxc::{
     ast::ast::{Program, Statement, TSSignature, TSType},
@@ -26,17 +23,13 @@ pub(crate) mod cases;
 pub(crate) mod client;
 mod ts;
 
-/// Each declaration's full name in a file, like `app.shop.Buy.Input`, and its [`Origin`].
-type Origins = BTreeMap<String, Origin>;
-
-/// Where a declaration's name and keys are in the Rust source.
-#[derive(Debug, Serialize, Output)]
-struct Origin {
-    name: Location,
-
-    /// One per property key, in print order.
-    keys: Vec<Option<Location>>,
-}
+/// Where each name in a file is in the Rust source.
+///
+/// A type's name is like `app.shop.Buy.Input`, and a key's is like `app.shop.Buy.Input:item:price`,
+/// since no Rust name can hold a `:`.
+///
+/// Union members can share a key, so each name has one location per use, in print order.
+type Origins = BTreeMap<String, Vec<Option<Location>>>;
 
 /// The member of an input's namespace that declares it, like `Foo.Input`.
 const INPUT: Ident = Ident("Input");
@@ -195,7 +188,7 @@ impl<'a> Printer<'a> {
         let ts = self.ts;
         let path = types[0].module();
         let declarations = types.iter().map(|named| match named.direction {
-            Direction::Output => self.alias(&path, Ident(named.name), named),
+            Direction::Output => self.alias(Ident(named.name), named),
             Direction::Input => self.input(&path, named),
         });
         ts.declare_namespace(Ident(path[0]), &path[1..], declarations).into()
@@ -204,32 +197,26 @@ impl<'a> Printer<'a> {
     /// `export namespace Foo { export type Input = ...; }`
     fn input(&mut self, path: &[&str], named: &Named) -> Statement<'a> {
         let ts = self.ts;
-        let path = [path, &[named.name]].concat();
-        let input = self.alias(&path, INPUT, named);
-        self.origin(&path, named, Vec::new());
+        let input = self.alias(INPUT, named);
+        self.origin([path, &[named.name]].concat().join("."), named.location);
         ts.export(SPAN, ts.namespace(Ident(named.name), [input]))
     }
 
     /// `export type Foo<T> = ...;`, with `named`'s docs, parameters and shape.
-    fn alias(&mut self, path: &[&str], name: Ident<'a>, named: &Named) -> Statement<'a> {
+    fn alias(&mut self, name: Ident<'a>, named: &Named) -> Statement<'a> {
         let ts = self.ts;
         let span = self.comments.jsdoc(named.docs);
+
         let mut declaring = Declaring::new(self, named);
+        declaring.file.origin(declaring.name.clone(), named.location);
         let ty = declaring.ty(&named.shape);
-        let keys = declaring.keys;
-        self.origin(&[path, &[name.0]].concat(), named, keys);
+
         let parameters = named.parameters.iter().map(|&parameter| Ident(parameter));
         ts.export(span, ts.type_alias(name, parameters, ty))
     }
 
-    /// Adds the declaration at `path` and its `keys` as `named`'s.
-    ///
-    /// An output's alias and its input's namespace share a path, which TypeScript merges.
-    fn origin(&mut self, path: &[&str], named: &Named, keys: Vec<Option<Location>>) {
-        let Some(name) = named.location else { return };
-        let full_name = path.join(".");
-        let origin = Origin { name, keys: Vec::new() };
-        self.origins.entry(full_name).or_insert(origin).keys.extend(keys);
+    fn origin(&mut self, name: String, at: Option<Location>) {
+        self.origins.entry(name).or_default().push(at);
     }
 }
 
@@ -238,13 +225,13 @@ struct Declaring<'p, 'a> {
     file: &'p mut Printer<'a>,
     named: &'p Named,
 
-    /// Its [`Origin::keys`].
-    keys: Vec<Option<Location>>,
+    /// The name of what's printing, as in [`Origins`].
+    name: String,
 }
 
 impl<'p, 'a> Declaring<'p, 'a> {
     fn new(file: &'p mut Printer<'a>, named: &'p Named) -> Self {
-        Self { file, named, keys: Vec::new() }
+        Self { file, named, name: path(named).join(".") }
     }
 
     fn ty(&mut self, shape: &Shape) -> TSType<'a> {
@@ -299,10 +286,21 @@ impl<'p, 'a> Declaring<'p, 'a> {
         let ts = self.file.ts;
         let signatures = properties.iter().map(|property| {
             let docs = self.file.comments.jsdoc(property.docs);
-            self.keys.push(property.location);
-            ts.property(docs, property.key, property.optionality, self.ty(&property.shape))
+            let name = self.key(property.key);
+            self.file.origin(name.clone(), property.location);
+
+            let outer = mem::replace(&mut self.name, name);
+            let ty = self.ty(&property.shape);
+            self.name = outer;
+
+            ts.property(docs, property.key, property.optionality, ty)
         });
         signatures.collect()
+    }
+
+    /// The name of `key` in what's printing, as in [`Origins`].
+    fn key(&self, key: &str) -> String {
+        format!("{}:{key}", self.name)
     }
 
     fn union(&mut self, members: &[Shape]) -> TSType<'a> {
@@ -326,7 +324,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         let variants = variants.iter().filter(|variant| !has_never_part(&variant.object));
 
         ts.union(variants.map(|variant| {
-            self.keys.push(variant.location);
+            self.file.origin(self.key(tag), variant.location);
             let name = ts.literal(variant.name);
             let mut properties = vec![ts.property(SPAN, tag, Optionality::Required, name)];
             properties.extend(self.properties(variant.object.properties));
@@ -337,12 +335,17 @@ impl<'p, 'a> Declaring<'p, 'a> {
     /// `$.app.foo.Bar`, then `.Input` for an input, then its arguments.
     fn reference(&mut self, referenced: &Named, arguments: &[Shape]) -> TSType<'a> {
         let ts = self.file.ts;
-        let input = (referenced.direction == Direction::Input).then_some(INPUT.0);
-        let mut path = referenced.module();
-        path.push(referenced.name);
-        path.extend(input);
-        ts.qualified(TYPES, path, arguments.iter().map(|argument| self.ty(argument)))
+        ts.qualified(TYPES, path(referenced), arguments.iter().map(|argument| self.ty(argument)))
     }
+}
+
+/// `named`'s namespaces and name, like `app.foo.Bar`, then `.Input` for an input.
+fn path(named: &Named) -> Vec<&'static str> {
+    let input = (named.direction == Direction::Input).then_some(INPUT.0);
+    let mut path = named.module();
+    path.push(named.name);
+    path.extend(input);
+    path
 }
 
 /// A union's `members`, with an inner union's own members in its place.

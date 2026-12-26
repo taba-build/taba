@@ -154,7 +154,7 @@ fn signature<'a>(
     let ts = printer.ts;
     let named = (procedure.named)();
     let span = printer.comments.jsdoc(named.docs);
-    printer.origin(&[function.0], named, Vec::new());
+    printer.origin(function.0.to_owned(), named.location);
 
     // only a type's own declaration holds parameters or parts, so any `named` prints these
     let mut types = Declaring::new(printer, named);
