@@ -29,6 +29,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc",
     "test": "vitest run",
+    "bindings": "node ../cli/src/bin.ts sync",
     "prepack": "pnpm run build"
   },
   "devDependencies": {
@@ -49,5 +50,16 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "taba": {
+    "manifest": "../../xtask/clients/rpc/Cargo.toml",
+    "bindings": "src/taba",
+    "prune": true,
+    "format": {
+      "stdin": [
+        "oxfmt",
+        "--stdin-filepath"
+      ]
+    }
   }
 }

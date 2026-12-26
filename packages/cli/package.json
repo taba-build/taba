@@ -1,7 +1,6 @@
 {
   "name": "@taba-build/cli",
   "version": "0.0.2",
-  "private": true,
   "description": "Command line for Taba, which brings your Serde types to TypeScript",
   "license": "Apache-2.0 OR MIT",
   "repository": {
@@ -24,6 +23,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc",
+    "bindings": "node src/bin.ts sync",
     "prepack": "pnpm run build"
   },
   "dependencies": {
@@ -37,5 +37,16 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "taba": {
+    "manifest": "../../xtask/clients/cli/Cargo.toml",
+    "bindings": "src/taba",
+    "prune": true,
+    "format": {
+      "stdin": [
+        "oxfmt",
+        "--stdin-filepath"
+      ]
+    }
   }
 }

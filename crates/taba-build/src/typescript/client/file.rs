@@ -32,7 +32,7 @@ const RESULT: Ident = Ident("$Result");
 /// The name a file imports `@taba-build/rpc`'s private export as.
 const PRIVATE: Ident = Ident("$private");
 
-/// One of a client's files, before `transform`.
+/// One of a client's files.
 pub(super) enum File<'a> {
     /// An `index.js`.
     Script(Program<'a>),

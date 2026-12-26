@@ -53,9 +53,9 @@ hover show your docs, and go-to-definition take you back to your Rust.
 
 ### Can my formatter run on taba's TypeScript?
 
-Yes, if Taba runs it. Pass your formatter to
-[`TypeScript::transform`](https://docs.rs/taba-build/latest/taba_build/struct.TypeScript.html#method.transform),
-and go-to-definition still takes you to your Rust.
+Yes, if Taba runs it. Give `taba sync`
+[your formatter](https://github.com/taba-build/taba/tree/main/packages/cli#formatting), and
+go-to-definition still takes you to your Rust.
 
 Formatting the files yourself lasts until the next time Taba writes them.
 

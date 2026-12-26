@@ -10,29 +10,20 @@ pub struct WriteError(Kind);
 enum Kind {
     Refused(BTreeSet<Refusal>),
     Io { path: PathBuf, error: io::Error },
-    Transform { path: PathBuf, error: io::Error },
-    Metadata(io::Error),
+    OutDir,
 }
 
 impl WriteError {
     pub(super) fn pathed(path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
-        |error| Self::io(path, error)
+        |error| Self(Kind::Io { path: path.into(), error })
     }
 
     pub(super) fn refused(refusals: BTreeSet<Refusal>) -> Self {
         Self(Kind::Refused(refusals))
     }
 
-    pub(super) fn io(path: impl Into<PathBuf>, error: io::Error) -> Self {
-        Self(Kind::Io { path: path.into(), error })
-    }
-
-    pub(super) fn transform(path: impl Into<PathBuf>, error: io::Error) -> Self {
-        Self(Kind::Transform { path: path.into(), error })
-    }
-
-    pub(super) fn metadata(error: io::Error) -> Self {
-        Self(Kind::Metadata(error))
+    pub(super) fn out_dir() -> Self {
+        Self(Kind::OutDir)
     }
 }
 
@@ -46,10 +37,7 @@ impl fmt::Display for WriteError {
             Kind::Io { path, error } => {
                 write!(f, "failed client write of {}: {error}", path.display())
             }
-            Kind::Transform { path, error } => {
-                write!(f, "failed client transform of {}: {error}", path.display())
-            }
-            Kind::Metadata(error) => write!(f, "failed cargo metadata for the client: {error}"),
+            Kind::OutDir => f.write_str("failed client write: not in a build script (no $OUT_DIR)"),
         }
     }
 }

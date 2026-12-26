@@ -6,7 +6,8 @@
     "lint": "oxlint",
     "typecheck": "tsc -b --noEmit",
     "build": "pnpm -r run build",
-    "test": "pnpm -r run test"
+    "test": "pnpm -r run test",
+    "bindings": "pnpm -r run bindings"
   },
   "devDependencies": {
     "oxfmt": "^0.78.0",

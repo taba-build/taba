@@ -1,0 +1,18 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bindings": "node ../../../packages/cli/src/bin.ts sync"
+  },
+  "taba": {
+    "manifest": "../../clients/conformance/Cargo.toml",
+    "bindings": "client",
+    "prune": true,
+    "format": {
+      "stdin": [
+        "oxfmt",
+        "--stdin-filepath"
+      ]
+    }
+  }
+}

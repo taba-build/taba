@@ -137,7 +137,9 @@ fn generate() -> io::Result<()> {
     let mut generate = Command::new("cargo");
     generate.args(["run", "--package", "generate", "--locked"]);
     generate.current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-    run(generate)
+    run(generate)?;
+
+    pnpm::run("bindings", &[])
 }
 
 fn site() -> io::Result<()> {

@@ -2,14 +2,12 @@
 
 mod error;
 mod file;
-mod map;
-mod print;
 mod resolve;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt, fs, io,
-    path::{Path, PathBuf},
+    env, fs,
+    path::Path,
 };
 
 use serde::Serialize;
@@ -23,6 +21,7 @@ use taba::{
 use taba_rolldown::oxc::allocator::Allocator;
 
 pub use self::error::WriteError;
+use self::file::File;
 use super::{Declarations, Origins, ts::Ts};
 
 /// The first line of each script and declarations file.
@@ -37,6 +36,9 @@ const FILE_DECLARATIONS: &str = "index.d.ts";
 
 /// Each declarations file's map, from each declaration to its Rust type.
 const FILE_MAP: &str = "index.d.ts.map";
+
+/// The directory in `OUT_DIR` a client goes in.
+const CLIENT_DIR: &str = "taba";
 
 /// Platform-independent client paths, e.g. `app/todos/index.js`.
 type ClientPath = String;
@@ -54,16 +56,12 @@ pub struct Client {
 /// The TypeScript client for an app's procedures and types.
 ///
 /// `Foo` is what `serde_json` writes for `Foo`, and `Foo.Input` is what it reads as `Foo`.
+#[derive(Debug, Default)]
 pub struct TypeScript {
-    dir: PathBuf,
     procedures: BTreeMap<String, Declaration>,
     types: Declarations,
     test_runners: BTreeSet<TestRunner>,
-    transform: Option<Transform>,
 }
-
-/// What [`TypeScript::write`] runs over each file's text before writing it.
-type Transform = Box<dyn FnMut(&Path, &str) -> io::Result<String>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum TestRunner {
@@ -78,30 +76,10 @@ impl TestRunner {
     }
 }
 
-impl fmt::Debug for TypeScript {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TypeScript")
-            .field("dir", &self.dir)
-            .field("procedures", &self.procedures)
-            .field("types", &self.types)
-            .field("test_runners", &self.test_runners)
-            .finish_non_exhaustive()
-    }
-}
-
 impl TypeScript {
-    /// A client with no procedures or types, writing into `dir`.
-    ///
-    /// Give it a directory of its own. taba overwrites any file in its way, and leaves behind the ones
-    /// it no longer writes.
-    pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self {
-            dir: dir.into(),
-            procedures: BTreeMap::new(),
-            types: Declarations::default(),
-            test_runners: BTreeSet::new(),
-            transform: None,
-        }
+    /// A client with no procedures or types.
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Adds `procedures`.
@@ -141,33 +119,36 @@ impl TypeScript {
         self
     }
 
-    /// Passes each file's path and text through `transform`, then writes what it returns.
-    ///
-    /// Put your formatter here.
-    pub fn transform(
-        mut self,
-        transform: impl FnMut(&Path, &str) -> io::Result<String> + 'static,
-    ) -> Self {
-        self.transform = Some(Box::new(transform));
-        self
-    }
-
-    /// Writes the client.
-    ///
-    /// Each `index.d.ts` gets an `index.d.ts.map`, so an editor's go-to-definition lands on the
-    /// Rust type.
+    /// Writes the client to the build script's `OUT_DIR`, where `taba sync` gets it.
     ///
     /// # Errors
     ///
     /// Every procedure and file taba won't write, before it writes any, or a file it can't write.
-    pub fn write(mut self) -> Result<(), WriteError> {
-        let packages = print::packages().map_err(WriteError::metadata)?;
+    pub fn write(self) -> Result<(), WriteError> {
+        let out = env::var_os("OUT_DIR").ok_or_else(WriteError::out_dir)?;
+        let out = Path::new(&out).join(CLIENT_DIR);
+
         let allocator = Allocator::default();
         let files = self.files(Ts::new(&allocator))?;
-        for (path, text) in self.finished(files, &packages)? {
-            write(&path, &text)?;
+
+        let mut scripts = Vec::new();
+        let mut declarations = BTreeMap::new();
+        for (path, file) in files {
+            write(&out.join("bindings").join(&path), &format!("{HEADER}\n{file}"))?;
+            match file {
+                File::Script(_) => scripts.push(path),
+                File::Declarations { origins, .. } => {
+                    declarations.insert(path, origins);
+                }
+            }
         }
 
+        let client = Client { version: env!("CARGO_PKG_VERSION"), scripts, declarations };
+        let json = serde_json::to_string(&client).expect("derived impls with string keys");
+        write(&out.join("client.json"), &json)?;
+
+        // tell `taba sync` we wrote a client
+        println!("cargo::rustc-env=TABA_CLIENT={CLIENT_DIR}");
         Ok(())
     }
 }
@@ -177,12 +158,7 @@ fn takes_request(procedure: &Declaration) -> bool {
     !matches!((procedure.named)().shape, Shape::Null)
 }
 
-/// Leaves an unchanged file alone, since Vite reloads the page on any write.
 fn write(path: &Path, text: &str) -> Result<(), WriteError> {
-    if fs::read(path).is_ok_and(|current| current == text.as_bytes()) {
-        return Ok(());
-    }
-
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(WriteError::pathed(parent))?;
     }

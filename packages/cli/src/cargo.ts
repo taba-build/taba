@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { x } from "tinyexec";
 
 interface CargoMetadata {
@@ -17,7 +17,12 @@ interface Resolve {
 }
 
 type CargoCheckDiagnostic =
-  | { reason: "build-script-executed"; package_id: string; out_dir: string }
+  | {
+      reason: "build-script-executed";
+      package_id: string;
+      out_dir: string;
+      env: [name: string, value: string][];
+    }
   | { reason: "compiler-artifact" | "compiler-message" | "build-finished" };
 
 export interface Crates {
@@ -47,7 +52,7 @@ export async function readCrates(root: string, manifest?: string): Promise<Crate
   };
 }
 
-/** Runs the app's build script if anything it uses changed, and returns its `OUT_DIR`. */
+/** Runs the app's build script if anything it uses changed, and returns where it wrote its client. */
 export async function runBuildScript(
   root: string,
   manifest: string | undefined,
@@ -64,7 +69,10 @@ export async function runBuildScript(
     .find((message) => message.package_id === rootPackage);
 
   if (!script) throw new Error(`${manifest ?? "the nearest Cargo.toml"} has no build script`);
-  return script.out_dir;
+
+  const client = new Map(script.env).get("TABA_CLIENT");
+  if (!client) throw new Error("the build script didn't output a taba client");
+  return join(script.out_dir, client);
 }
 
 function manifestPath(manifest: string | undefined): string[] {

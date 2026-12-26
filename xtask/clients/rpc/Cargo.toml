@@ -1,0 +1,9 @@
+[package]
+name = "rpc"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+
+[build-dependencies]
+taba = { workspace = true, features = ["rpc"] }
+taba-build = { workspace = true, features = ["typescript"] }

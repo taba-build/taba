@@ -1,6 +1,4 @@
-//! Taba's generated files, written from the repo root.
-
-mod game;
+//! The conformance cases and round trips, written from the repo root.
 
 use std::{
     fmt::{self, Display},
@@ -12,21 +10,12 @@ use std::{
     thread,
 };
 
+use generate::game;
 use serde::Deserialize;
-use taba::{
-    __private::rpc::{Header, Message},
-    rpc::Answer,
-};
 use taba_build::{
-    __private::{Client, RoundTrip},
-    TypeScript,
+    // WARNING: `__private` isn't public API, don't use it outside this repo
+    __private::RoundTrip,
 };
-
-/// Where the rpc package's wire types go, from the repo root.
-const WIRE: &str = "packages/rpc/src/taba";
-
-/// Where the CLI's types for `client.json` go, from the repo root.
-const CLIENT_JSON: &str = "packages/cli/src/taba";
 
 /// Where the conformance cases go, from the repo root.
 const CASES: &str = "xtask/generate/conformance/cases.ts";
@@ -38,16 +27,7 @@ fn main() -> io::Result<()> {
     let cases = game::cases();
     let path = Path::new(CASES);
     write(path, formatted(path, &cases.to_string())?.as_bytes())?;
-    write(Path::new(ROUND_TRIPS), round_trips(cases.round_trips())?.as_bytes())?;
-
-    // like an app would, formatted like the rest
-    let wire = TypeScript::new(WIRE).output::<Answer>().input::<Message<Header>>();
-    let client_json = TypeScript::new(CLIENT_JSON).output::<Client>();
-    for client in [wire, client_json, game::client()] {
-        client.transform(formatted).write().map_err(Error::other)?;
-    }
-
-    Ok(())
+    write(Path::new(ROUND_TRIPS), round_trips(cases.round_trips())?.as_bytes())
 }
 
 /// Writes `contents` to `path` if they changed.

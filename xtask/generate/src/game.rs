@@ -6,7 +6,11 @@ use std::{collections::BTreeMap, marker::PhantomData, ops::Range};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use taba::{AsyncIter, Input, Never, Output, Procedure, Procedures};
-use taba_build::{__private::Cases, TypeScript};
+use taba_build::{
+    // WARNING: `__private` isn't public API, don't use it outside this repo
+    __private::Cases,
+    TypeScript,
+};
 
 /// A machine that makes ore.
 #[derive(Serialize, Deserialize, Output, Input)]
@@ -363,11 +367,9 @@ fn procedures() -> Procedures {
         .declare::<shop::Prices>()
 }
 
-/// Where [`client`] writes, from the repo root.
-const CLIENT: &str = "xtask/generate/conformance/client";
-
-pub(crate) fn client() -> TypeScript {
-    TypeScript::new(CLIENT)
+/// The client `usage.ts` imports.
+pub fn client() -> TypeScript {
+    TypeScript::new()
         .package(procedures())
         .vitest()
         .output::<Mine>()
@@ -393,7 +395,8 @@ pub(crate) fn client() -> TypeScript {
         .output::<Tally<String>>()
 }
 
-pub(crate) fn cases() -> Cases {
+/// The values in `cases.ts` and `round-trips.txt`.
+pub fn cases() -> Cases {
     let deeper = Mine {
         ore: BTreeMap::new(),
         hauls: vec![],
