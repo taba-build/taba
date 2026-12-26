@@ -16,6 +16,10 @@ interface Resolve {
   root: string | null;
 }
 
+type CargoCheckDiagnostic =
+  | { reason: "build-script-executed"; package_id: string; out_dir: string }
+  | { reason: "compiler-artifact" | "compiler-message" | "build-finished" };
+
 export interface Crates {
   /** Null in a virtual workspace. */
   rootPackage: string | null;
@@ -41,6 +45,26 @@ export async function readCrates(root: string, manifest?: string): Promise<Crate
       return dirname(found!.manifest_path);
     },
   };
+}
+
+/** Runs the app's build script if anything it uses changed, and returns its `OUT_DIR`. */
+export async function runBuildScript(
+  root: string,
+  manifest: string | undefined,
+  rootPackage: string | null,
+): Promise<string> {
+  const args = ["--message-format=json-render-diagnostics", ...manifestPath(manifest)];
+  const messages = await cargo(root, ["check", ...args]);
+  const script = messages
+    .split("\n")
+    // proc macros can print here too
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line) as CargoCheckDiagnostic)
+    .filter((message) => message.reason === "build-script-executed")
+    .find((message) => message.package_id === rootPackage);
+
+  if (!script) throw new Error(`${manifest ?? "the nearest Cargo.toml"} has no build script`);
+  return script.out_dir;
 }
 
 function manifestPath(manifest: string | undefined): string[] {

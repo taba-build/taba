@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
 /** `package.json > taba` */
 export interface Config {
   /**
@@ -25,3 +28,19 @@ export interface Format {
 }
 
 export type Command = [program: string, ...args: string[]];
+
+export async function readConfig(root: string): Promise<Config> {
+  const path = join(root, "package.json");
+  const { taba } = JSON.parse(await readFile(path, "utf8")) as { taba?: Partial<Config> };
+
+  if (!taba?.bindings) {
+    throw new Error(`${path}: "taba" needs a "bindings" directory`);
+  }
+
+  const { format } = taba;
+  if (format && !Array.isArray(format.stdin ?? format.after)) {
+    throw new Error(`${path}: "format" needs a "stdin" or an "after" array`);
+  }
+
+  return { ...taba, bindings: resolve(root, taba.bindings) };
+}
