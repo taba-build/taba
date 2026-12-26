@@ -16,7 +16,7 @@ all-features = true
 default = ["taba"]
 
 # features taba uses are enabled here, rather than complicate the pin tool
-taba = ["oxc?/ast_visit", "oxc?/codegen"]
+taba = ["oxc?/codegen"]
 
 [lints]
 workspace = true

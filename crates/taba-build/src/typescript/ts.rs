@@ -1,9 +1,6 @@
 //! TypeScript syntax, one method per form.
 
-use std::{
-    collections::BTreeSet,
-    fmt::{self, Write},
-};
+use std::fmt::{self, Write};
 
 use taba::__private::typescript::Optionality;
 use taba_rolldown::oxc::{
@@ -14,16 +11,15 @@ use taba_rolldown::oxc::{
             Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, CommentNewlines,
             Declaration, ExportDefaultDeclarationKind, ExportSpecifier, Expression,
             FormalParameter, FormalParameterKind, FormalParameters, FunctionType, IdentifierName,
-            IdentifierReference, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
-            Program, PropertyKey, Statement, StringLiteral, TSImportTypeQualifier,
-            TSIndexSignatureName, TSLiteral, TSNamespaceDeclarationBody,
-            TSNamespaceDeclarationKind, TSSignature, TSTupleElement, TSType, TSTypeAnnotation,
-            TSTypeName, TSTypeParameter, TSTypeParameterDeclaration, TSTypeParameterInstantiation,
-            TSTypeQueryExprName, VariableDeclarationKind, VariableDeclarator,
+            ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, Program, PropertyKey,
+            Statement, StringLiteral, TSImportTypeQualifier, TSIndexSignatureName, TSLiteral,
+            TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSSignature, TSTupleElement,
+            TSType, TSTypeAnnotation, TSTypeName, TSTypeParameter, TSTypeParameterDeclaration,
+            TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind,
+            VariableDeclarator,
         },
         builder::AstBuilder,
     },
-    ast_visit::{Visit, VisitMut},
     parser::Parser,
     span::{SPAN, SourceType, Span},
     syntax::{identifier::is_identifier_name_patched, keyword::is_reserved_keyword},
@@ -69,24 +65,9 @@ impl<'a> Ts<'a> {
         Program::new(SPAN, source_type, source, comments, None, [], body, self.ast)
     }
 
-    /// The aliases in `used`, and every alias they need, from `prelude.d.ts`.
-    ///
-    /// A linter flags a private alias that a `.ts` file never uses.
-    pub(super) fn prelude(self, used: &BTreeSet<Ident<'a>>) -> Vec<Statement<'a>> {
-        let allocator = self.ast.allocator();
-        let source = include_str!("../prelude.d.ts");
-        let mut program = Parser::new(allocator, source, SourceType::d_ts()).parse().program;
-        SpanZeroer.visit_program(&mut program);
-        let aliases = program.body;
-        let mut prelude = Prelude { aliases: &aliases, reached: BTreeSet::new() };
-        for &Ident(name) in used {
-            prelude.reach(name);
-        }
-        let reached = prelude.reached;
-        aliases
-            .into_iter()
-            .filter(|alias| alias_name(alias).is_some_and(|name| reached.contains(name)))
-            .collect()
+    /// The program in a `.d.ts` file's `source`.
+    pub(super) fn parse(self, source: &'a str) -> Program<'a> {
+        Parser::new(self.ast.allocator(), source, SourceType::d_ts()).parse().program
     }
 
     /// `import { specifiers } from "source";`
@@ -497,50 +478,6 @@ impl<'a> Ts<'a> {
 
     fn text(self, text: &str) -> &'a str {
         self.ast.allocator().alloc_str(text)
-    }
-}
-
-/// Drops the offsets parsed nodes keep from their source.
-///
-/// Every offset in a program points into its [`Comments`], which oxc reads to place each comment.
-struct SpanZeroer;
-
-impl VisitMut<'_> for SpanZeroer {
-    fn visit_span(&mut self, it: &mut Span) {
-        *it = SPAN;
-    }
-}
-
-/// The prelude's aliases, and the ones a file reaches.
-struct Prelude<'p, 'a> {
-    aliases: &'p [Statement<'a>],
-    reached: BTreeSet<&'a str>,
-}
-
-impl<'a> Prelude<'_, 'a> {
-    /// Reaches the alias called `name`, if there is one, then each alias it names.
-    fn reach(&mut self, name: &'a str) {
-        let aliases = self.aliases;
-        let alias = aliases.iter().find(|alias| alias_name(alias) == Some(name));
-        if let Some(alias) = alias
-            && self.reached.insert(name)
-        {
-            self.visit_statement(alias);
-        }
-    }
-}
-
-impl<'a> Visit<'a> for Prelude<'_, 'a> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.reach(it.name.as_str());
-    }
-}
-
-/// The name `statement` declares, if it's a type alias.
-fn alias_name<'a>(statement: &Statement<'a>) -> Option<&'a str> {
-    match statement {
-        Statement::TSTypeAliasDeclaration(alias) => Some(alias.id.name.as_str()),
-        _ => None,
     }
 }
 

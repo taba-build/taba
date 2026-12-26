@@ -34,16 +34,7 @@ type Origins = BTreeMap<String, Vec<Option<Location>>>;
 /// The member of an input's namespace that declares it, like `Foo.Input`.
 const INPUT: Ident = Ident("Input");
 
-/// The prelude's namespace, with a `$` so it can't clash with a crate's.
-const PRELUDE: Ident = Ident("$prelude");
-
-/// The prelude's alias for an input with [parts](Rest::Parts).
-const PRELUDE_INPUT_WITH_PARTS: Ident = Ident("InputWithParts");
-
-/// The prelude's alias for an output with [parts](Rest::Parts).
-const PRELUDE_OUTPUT_WITH_PARTS: Ident = Ident("OutputWithParts");
-
-/// The namespace a file imports the declared types as, like `$.app.Foo`.
+/// The name a file imports the declared types as, like `$.app.Foo`.
 const TYPES: Ident = Ident("$");
 
 /// The Rust types a client declares.
@@ -147,14 +138,34 @@ struct DeclarationsFile<'a> {
     origins: Origins,
 }
 
+/// Our TypeScript utility types, only included when used.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Utility {
+    /// Merges `#[serde(flatten)]` fields into the surrounding object.
+    Flatten,
+}
+
+impl Utility {
+    /// The name a file imports it as, like `$flatten`.
+    fn name(self) -> Ident<'static> {
+        match self {
+            Self::Flatten => Ident("$flatten"),
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Self::Flatten => include_str!("flatten.d.ts"),
+        }
+    }
+}
+
 /// A declarations file as it's built, and what every declaration in it shares.
 struct Printer<'a> {
     ts: Ts<'a>,
     comments: Comments,
     origins: Origins,
-
-    /// The prelude aliases it uses.
-    prelude: BTreeSet<Ident<'static>>,
+    utilities: BTreeSet<Utility>,
 }
 
 impl<'a> Printer<'a> {
@@ -163,22 +174,17 @@ impl<'a> Printer<'a> {
             ts,
             comments: Comments::default(),
             origins: Origins::new(),
-            prelude: BTreeSet::new(),
+            utilities: BTreeSet::new(),
         }
     }
 
-    /// The finished file, with only the prelude aliases it uses.
     fn finish(
         self,
         imports: impl IntoIterator<Item = Statement<'a>>,
         body: Vec<Statement<'a>>,
     ) -> DeclarationsFile<'a> {
-        let ts = self.ts;
-        let prelude = ts.prelude(&self.prelude);
-        let prelude =
-            (!prelude.is_empty()).then(|| ts.declare_namespace(PRELUDE, &[], prelude).into());
-        let statements = imports.into_iter().chain(prelude).chain(body);
-        let program = ts.program(SourceType::d_ts(), self.comments, statements);
+        let statements = imports.into_iter().chain(body);
+        let program = self.ts.program(SourceType::d_ts(), self.comments, statements);
         DeclarationsFile { program, origins: self.origins }
     }
 
@@ -218,6 +224,17 @@ impl<'a> Printer<'a> {
 
         let parameters = named.parameters.iter().map(|&parameter| Ident(parameter));
         ts.export(span, ts.type_alias(name, parameters, ty))
+    }
+
+    /// Uses a type from `utility`, like `$flatten.Output<...>`, and imports it.
+    fn utility(
+        &mut self,
+        utility: Utility,
+        name: &str,
+        arguments: impl IntoIterator<Item = TSType<'a>>,
+    ) -> TSType<'a> {
+        self.utilities.insert(utility);
+        self.ts.qualified(utility.name(), [name], arguments)
     }
 
     fn origin(&mut self, name: String, at: Option<Location>) {
@@ -265,7 +282,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
         }
     }
 
-    /// `{ ... }`, or `$prelude.OutputWithParts<{ ... }, [...]>` with [parts](Rest::Parts).
+    /// `{ ... }`, or `$flatten.Output<{ ... }, [...]>` with [flattened keys](Rest::Parts).
     fn object(&mut self, properties: Vec<TSSignature<'a>>, rest: &Rest) -> TSType<'a> {
         let ts = self.file.ts;
 
@@ -280,11 +297,10 @@ impl<'p, 'a> Declaring<'p, 'a> {
         };
         let parts = ts.tuple(parts.iter().map(|part| self.ty(part)));
         let merge = match self.named.direction {
-            Direction::Input => PRELUDE_INPUT_WITH_PARTS,
-            Direction::Output => PRELUDE_OUTPUT_WITH_PARTS,
+            Direction::Input => "Input",
+            Direction::Output => "Output",
         };
-        self.file.prelude.insert(merge);
-        ts.qualified(PRELUDE, [merge.0], [declared, parts])
+        self.file.utility(Utility::Flatten, merge, [declared, parts])
     }
 
     fn properties(&mut self, properties: &[Property]) -> Vec<TSSignature<'a>> {
@@ -325,7 +341,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
     fn tagged(&mut self, tag: &str, variants: &[Variant]) -> TSType<'a> {
         let ts = self.file.ts;
 
-        // so `A | $prelude.OutputWithParts<{ kind: "B" }, [never]>` prints as `A`
+        // so `A | $flatten.Output<{ kind: "B" }, [never]>` prints as `A`
         let variants = variants.iter().filter(|variant| !has_never_part(&variant.object));
 
         ts.union(variants.map(|variant| {

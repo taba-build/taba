@@ -37,6 +37,9 @@ const FILE_DECLARATIONS: &str = "index.d.ts";
 /// Each declarations file's map, from each declaration to its Rust type.
 const FILE_MAP: &str = "index.d.ts.map";
 
+/// The directory taba's helpers go in, e.g. `$private/$flatten/index.d.ts`.
+const PRIVATE_DIR: &str = "$private";
+
 /// The directory in `OUT_DIR` a client goes in.
 const CLIENT_DIR: &str = "taba";
 

@@ -17,10 +17,10 @@ use taba_rolldown::oxc::{
 
 use super::{
     super::{
-        Declarations, DeclarationsFile, Declaring, Printer,
+        Declarations, DeclarationsFile, Declaring, Origins, Printer, Utility,
         ts::{Comments, Ident, Ts},
     },
-    Dir, FILE_SCRIPT, TestRunner, takes_request,
+    Dir, FILE_SCRIPT, PRIVATE_DIR, TestRunner, takes_request,
 };
 
 /// The npm package each module's files import.
@@ -34,7 +34,7 @@ const PRIVATE: Ident = Ident("$private");
 
 /// A directory's `index.js` and `index.d.ts`.
 pub(super) struct Files<'a> {
-    /// A client with no procedures has none in its root.
+    /// `None` if the directory only has types.
     pub(super) script: Option<Program<'a>>,
 
     pub(super) declarations: DeclarationsFile<'a>,
@@ -96,28 +96,61 @@ impl Module<'_> {
     }
 }
 
-/// The root directory's files, declaring every type in `types`, and `connect` if it `connects`.
-pub(super) fn root_files<'a>(ts: Ts<'a>, types: &Declarations, connects: bool) -> Files<'a> {
+/// The root directory's files, and the utility types they import.
+pub(super) fn root_files<'a>(
+    ts: Ts<'a>,
+    types: &Declarations,
+    connects: bool,
+) -> BTreeMap<Dir, Files<'a>> {
+    // only procedures need a connection
     let script = connects.then(|| {
         let body = [import_private(ts), export_connect(ts)];
         ts.program(SourceType::mjs(), Comments::default(), body)
     });
 
     let mut printer = Printer::new(ts);
-    let types_import = printer.import_types(&format!("./{FILE_SCRIPT}"));
-    let imports = if connects {
-        vec![import_private(ts), types_import, export_connect(ts)]
-    } else {
-        vec![types_import]
-    };
+    let mut imports = Vec::new();
+    let mut body = Vec::new();
+    if connects {
+        imports.push(import_private(ts));
+        body.push(export_connect(ts));
+    }
 
-    let mut body = types.modules(&mut printer);
+    imports.push(printer.import_types(&format!("./{FILE_SCRIPT}")));
+    body.extend(types.modules(&mut printer));
+
+    // each crate is a namespace, which other files import to use `$.app.Foo`
     let crates = types.crates();
     if !crates.is_empty() {
         body.push(ts.export_type(crates.into_iter().map(Ident)));
     }
 
-    Files { script, declarations: printer.finish(imports, body) }
+    let mut files = BTreeMap::new();
+    for &utility in &printer.utilities {
+        imports.push(utility.import(ts));
+        files.insert(utility.dir(), utility.files(ts));
+    }
+
+    let declarations = printer.finish(imports, body);
+    files.insert(Dir::default(), Files { script, declarations });
+    files
+}
+
+impl Utility {
+    fn dir(self) -> Dir {
+        Dir(vec![PRIVATE_DIR, self.name().0])
+    }
+
+    /// `import type * as $flatten from "./$private/$flatten/index.js";`, for the root directory.
+    fn import(self, ts: Ts<'_>) -> Statement<'_> {
+        let source = format!("./{}", self.dir().file(FILE_SCRIPT));
+        ts.import_type([ts.namespace_import(self.name())], &source)
+    }
+
+    fn files(self, ts: Ts<'_>) -> Files<'_> {
+        let program = ts.parse(self.source());
+        Files { script: None, declarations: DeclarationsFile { program, origins: Origins::new() } }
+    }
 }
 
 /// `export declare function buy(request: ..., options?: $CallOptions): Promise<...>;`

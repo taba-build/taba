@@ -27,8 +27,7 @@ impl TypeScript {
         }
 
         let modules = self.modules(&mut refusals);
-        let root = root_files(ts, &self.types, !modules.is_empty());
-        let mut files = BTreeMap::from([(Dir::default(), root)]);
+        let mut files = root_files(ts, &self.types, !modules.is_empty());
         for module in &modules {
             files.insert(module.dir.clone(), module.files(ts));
         }
