@@ -1,0 +1,37 @@
+{
+  "name": "@taba-build/cli",
+  "version": "0.0.2",
+  "private": true,
+  "description": "Command line for Taba, which brings your Rust serde types to TypeScript",
+  "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/taba-build/taba.git",
+    "directory": "packages/cli"
+  },
+  "files": [
+    "dist",
+    "src",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "type": "module",
+  "imports": {
+    "#taba/*": "./src/taba/*"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc",
+    "prepack": "pnpm run build"
+  },
+  "dependencies": {
+    "@jridgewell/gen-mapping": "^0.3.13",
+    "oxc-parser": "^0.163.0",
+    "tinyexec": "^1.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

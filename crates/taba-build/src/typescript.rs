@@ -7,8 +7,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use taba::__private::typescript::{
-    Direction, Location, Named, Object, Optionality, Property, Rest, Shape, Variant,
+use serde::Serialize;
+use taba::{
+    __private::typescript::{
+        Direction, Location, Named, Object, Optionality, Property, Rest, Shape, Variant,
+    },
+    Output,
 };
 use taba_rolldown::oxc::{
     ast::ast::{Program, Statement, TSSignature, TSType},
@@ -22,10 +26,11 @@ pub(crate) mod cases;
 pub(crate) mod client;
 mod ts;
 
-/// Each declared path in a file, like `app.shop.Buy.Input`, and its [`Origin`].
-type Origins = BTreeMap<Vec<String>, Origin>;
+/// Each declaration's full name in a file, like `app.shop.Buy.Input`, and its [`Origin`].
+type Origins = BTreeMap<String, Origin>;
 
 /// Where a declaration's name and keys are in the Rust source.
+#[derive(Debug, Serialize, Output)]
 struct Origin {
     name: Location,
 
@@ -222,8 +227,9 @@ impl<'a> Printer<'a> {
     /// An output's alias and its input's namespace share a path, which TypeScript merges.
     fn origin(&mut self, path: &[&str], named: &Named, keys: Vec<Option<Location>>) {
         let Some(name) = named.location else { return };
-        let path = path.iter().map(|&segment| segment.to_owned()).collect();
-        self.origins.entry(path).or_insert(Origin { name, keys: Vec::new() }).keys.extend(keys);
+        let full_name = path.join(".");
+        let origin = Origin { name, keys: Vec::new() };
+        self.origins.entry(full_name).or_insert(origin).keys.extend(keys);
     }
 }
 

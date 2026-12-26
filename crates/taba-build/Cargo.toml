@@ -31,6 +31,7 @@ typescript = [
   "dep:taba-rolldown",
   "taba-rolldown/oxc",
   "taba-rolldown/oxc_sourcemap",
+  "taba/derive",
 ]
 test = ["typescript", "dep:serde_core", "serde_json/preserve_order"]
 

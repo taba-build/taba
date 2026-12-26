@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::Serialize;
 use taba::{
     __private::{
         procedure::{Declaration, ReplyShape},
@@ -22,7 +23,7 @@ use taba::{
 use taba_rolldown::oxc::allocator::Allocator;
 
 pub use self::error::WriteError;
-use super::{Declarations, ts::Ts};
+use super::{Declarations, Origins, ts::Ts};
 
 /// The first line of each script and declarations file.
 const HEADER: &str =
@@ -39,6 +40,16 @@ const FILE_MAP: &str = "index.d.ts.map";
 
 /// Platform-independent client paths, e.g. `app/todos/index.js`.
 type ClientPath = String;
+
+/// `client.json`, which `taba sync` reads to bring the TypeScript beside it into a frontend.
+#[derive(Debug, Serialize, Output)]
+pub struct Client {
+    version: &'static str,
+    scripts: Vec<ClientPath>,
+
+    /// Only these get a map back to Rust.
+    declarations: BTreeMap<ClientPath, Origins>,
+}
 
 /// The TypeScript client for an app's procedures and types.
 ///

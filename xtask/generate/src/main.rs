@@ -17,10 +17,16 @@ use taba::{
     __private::rpc::{Header, Message},
     rpc::Answer,
 };
-use taba_build::{__private::RoundTrip, TypeScript};
+use taba_build::{
+    __private::{Client, RoundTrip},
+    TypeScript,
+};
 
 /// Where the rpc package's wire types go, from the repo root.
 const WIRE: &str = "packages/rpc/src/taba";
+
+/// Where the CLI's types for `client.json` go, from the repo root.
+const CLIENT_JSON: &str = "packages/cli/src/taba";
 
 /// Where the conformance cases go, from the repo root.
 const CASES: &str = "xtask/generate/conformance/cases.ts";
@@ -36,7 +42,8 @@ fn main() -> io::Result<()> {
 
     // like an app would, formatted like the rest
     let wire = TypeScript::new(WIRE).output::<Answer>().input::<Message<Header>>();
-    for client in [wire, game::client()] {
+    let client_json = TypeScript::new(CLIENT_JSON).output::<Client>();
+    for client in [wire, client_json, game::client()] {
         client.transform(formatted).write().map_err(Error::other)?;
     }
 

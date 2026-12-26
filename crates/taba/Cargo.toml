@@ -13,7 +13,7 @@ readme.workspace = true
 all-features = true
 
 [features]
-derive = ["dep:taba-derive"]
+derive = ["dep:serde", "dep:taba-derive"]
 rpc = ["derive", "std", "dep:futures-util", "dep:serde", "dep:tokio", "dep:tokio-util"]
 std = []
 

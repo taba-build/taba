@@ -15,6 +15,7 @@
   },
   "files": [/* only references */],
   "references": [
+    { "path": "packages/cli" },
     { "path": "packages/rpc" },
     { "path": "packages/rpc/tsconfig.test.json" },
     { "path": "crates/taba-build" },

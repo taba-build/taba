@@ -243,6 +243,7 @@ pub struct Property {
 ///
 /// [`core::panic::Location`] can hold an absolute path, which changes between machines.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "derive", derive(serde::Serialize, taba::Output))]
 pub struct Location {
     /// Its crate's name in `cargo metadata`, which finds its directory.
     pub package: &'static str,

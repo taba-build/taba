@@ -85,9 +85,8 @@ impl<'a> Tokens<'a> {
     /// TypeScript 7 takes a definition's file from the statement and its line from the name.
     fn declare(&mut self, id: &BindingIdentifier<'a>) {
         let statement = self.statement.take();
-        let path: Vec<_> =
-            self.path.iter().chain([&id.name.as_str()]).map(|&name| name.to_owned()).collect();
-        let Some(origin) = self.origins.get(&path) else {
+        let full_name = [self.path.as_slice(), &[id.name.as_str()]].concat().join(".");
+        let Some(origin) = self.origins.get(&full_name) else {
             self.keys = slice::Iter::default();
             return;
         };
@@ -175,10 +174,8 @@ mod tests {
             ("crate.Buy.Input", Origin { name: buy, keys: vec![Some(load), Some(by), Some(who)] }),
             ("buy", Origin { name: buy, keys: vec![] }),
         ];
-        let origins: Origins = origins
-            .into_iter()
-            .map(|(path, origin)| (path.split('.').map(str::to_owned).collect(), origin))
-            .collect();
+        let origins: Origins =
+            origins.into_iter().map(|(path, origin)| (path.to_owned(), origin)).collect();
         // formatted by hand, with a line separator in a doc comment
         let text = "import type * as $ from \"./index.js\";\n\
             export namespace crate {\n\
