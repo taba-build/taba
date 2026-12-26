@@ -25,6 +25,9 @@ export type Override = (value: any) => RawJson | Children | undefined;
 /** The overrides for an object's keys or an array's items. */
 type Children = {
   get: (key: string | number) => Override | undefined;
+
+  /** Whether the Rust type declares the key, unlike a `HashMap`. */
+  has?: (key: string | number) => boolean;
 };
 
 /** A JavaScript `bigint`, for Rust integers that can go past 2^53, like `u64`. */
@@ -67,27 +70,24 @@ export function record(override: Override): Override {
 /**
  * A JavaScript object with fixed keys, for Rust types like structs.
  *
- * `rest` has the overrides for its `#[serde(flatten)]` fields.
+ * `flattened` has the overrides for its `#[serde(flatten)]` fields.
  */
 export function object(
   properties: readonly (readonly [key: string, override?: Override])[],
-  rest?: Override,
+  ...flattened: readonly Override[]
 ): Override {
   const overrides = new Map<string | number, Override | undefined>(
     properties.map(([key, override]) => [key, override]),
   );
-
-  return (value) => {
-    if (!isObject(value)) return undefined;
-
-    const others = rest?.(value);
-    return {
-      get(key) {
-        if (overrides.has(key)) return overrides.get(key);
-        return typeof others === "object" ? others.get(key) : undefined;
-      },
-    };
+  const children: Children = {
+    get: (key) => overrides.get(key),
+    has: (key) => overrides.has(key),
   };
+
+  const declared: Override = (value) => (isObject(value) ? children : undefined);
+
+  // a flattened field's keys are in the same JSON object
+  return flattened.reduce(both, declared);
 }
 
 /**
@@ -109,10 +109,18 @@ function both(a: Override, b: Override): Override {
 
     return {
       get(key) {
-        const x = left.get(key);
-        const y = right.get(key);
-        return x && y ? both(x, y) : (x ?? y);
+        const leftData = left.get(key);
+        const rightData = right.get(key);
+
+        // a `HashMap` doesn't get a key the other type declares
+        if (left.has?.(key) && !right.has?.(key)) return leftData;
+        if (right.has?.(key) && !left.has?.(key)) return rightData;
+
+        // two enum variants can share a key, so try both overrides
+        if (leftData && rightData) return both(leftData, rightData);
+        return leftData ?? rightData;
       },
+      has: (key) => Boolean(left.has?.(key) || right.has?.(key)),
     };
   };
 }

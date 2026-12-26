@@ -72,8 +72,23 @@ test("a tagged enum's variants don't share overrides", () => {
 });
 
 test("a flattened map leaves the declared keys alone", () => {
-  const plant = object([["count"]], record(number));
-  expect(write({ count: -0, water: -0 }, plant)).toBe('{"count":0,"water":-0.0}');
+  const data = { count: -0, water: -0 };
+  const levels = record(number);
+
+  // nothing declares `count`, so the map gets it
+  expect(write(data, object([], levels))).toBe('{"count":-0.0,"water":-0.0}');
+
+  // now the struct declares it
+  expect(write(data, object([["count"]], levels))).toBe('{"count":0,"water":-0.0}');
+
+  // or another flattened field does, before or after the map
+  const count = object([["count"]]);
+  expect(write(data, object([], count, levels))).toBe('{"count":0,"water":-0.0}');
+  expect(write(data, object([], levels, count))).toBe('{"count":0,"water":-0.0}');
+
+  // or an enum's variant does
+  const either = union(count, object([["size"]]));
+  expect(write(data, object([], either, levels))).toBe('{"count":0,"water":-0.0}');
 });
 
 test("a key the type doesn't declare is still written", () => {
