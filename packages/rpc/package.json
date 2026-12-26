@@ -27,7 +27,7 @@
     "./vitest": "./dist/vitest.js"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc",
+    "build": "tsc",
     "test": "vitest run",
     "bindings": "node ../cli/src/bin.ts sync",
     "prepack": "pnpm run build"

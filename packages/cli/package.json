@@ -22,7 +22,7 @@
     "#taba/*": "./src/taba/*"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc",
+    "build": "tsc",
     "bindings": "node src/bin.ts sync",
     "prepack": "pnpm run build"
   },
