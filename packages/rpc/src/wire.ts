@@ -122,7 +122,7 @@ export function overTransport(transport: Transport): Session {
         }
       } finally {
         signal.removeEventListener("abort", cancel);
-        if (running && !signal.aborted) cancel(); // an abort already cancelled
+        if (running && !signal.aborted) cancel(); // an abort already canceled
       }
     },
   };
