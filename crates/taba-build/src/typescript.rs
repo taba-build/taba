@@ -271,20 +271,41 @@ impl<'p, 'a> Declaring<'p, 'a> {
             Shape::Record(value) => {
                 ts.type_literal([ts.index_signature(Ident("key"), ts.string(), self.ty(value))])
             }
-            Shape::Object(object) => {
-                let properties = self.properties(object.properties);
-                self.object(properties, &object.rest)
+            Shape::Object(object) => self.object(None, object),
+            Shape::Union(members) | Shape::Untagged(members) => {
+                ts.union(members.iter().map(|member| self.ty(member)))
             }
-            Shape::Union(members) | Shape::Untagged(members) => self.union(members),
-            Shape::Tagged { tag, variants } => self.tagged(tag, variants),
+            Shape::Tagged { tag, variants } => ts.union(
+                variants.iter().map(|variant| self.object(Some((*tag, variant)), &variant.object)),
+            ),
             Shape::Parameter(index) => ts.reference(Ident(self.named.parameters[*index]), []),
             Shape::Reference(named, arguments) => self.reference(named(), arguments),
         }
     }
 
-    /// `{ ... }`, or `$flatten.Output<{ ... }, [...]>` with [flattened keys](Rest::Flattened).
-    fn object(&mut self, properties: Vec<TSSignature<'a>>, rest: &Rest) -> TSType<'a> {
+    /// An object's type, like `{ title: string }`.
+    ///
+    /// With `#[serde(flatten)]` it's `$flatten.Output<{ title: string }, [$.app.Other]>`.
+    fn object(&mut self, tag: Option<(&str, &Variant)>, object: &Object) -> TSType<'a> {
         let ts = self.file.ts;
+        let flattened: Vec<_> = match object.rest {
+            Rest::Flattened(shapes) => shapes.iter().map(|shape| self.ty(shape)).collect(),
+            Rest::Ignored | Rest::Rejected => Vec::new(),
+        };
+
+        // a `never` has no value, so an object that flattens one has none either
+        if flattened.iter().any(|ty| matches!(ty, TSType::TSNeverKeyword(_))) {
+            return ts.never();
+        }
+
+        // the tag goes first, like `kind: "Added"`
+        let mut properties = Vec::new();
+        if let Some((tag, variant)) = tag {
+            self.file.origin(self.key(tag), variant.location);
+            let name = ts.literal(variant.name);
+            properties.push(ts.property(SPAN, tag, Optionality::Required, name));
+        }
+        properties.extend(self.properties(object.properties));
 
         // an empty type literal is `{}`, which takes any value but `null` and `undefined`
         let declared = match properties.is_empty() {
@@ -292,17 +313,17 @@ impl<'p, 'a> Declaring<'p, 'a> {
             false => ts.type_literal(properties),
         };
 
-        let Rest::Flattened(shapes) = rest else {
+        if flattened.is_empty() {
             return declared;
-        };
-        let flattened = ts.tuple(shapes.iter().map(|shape| self.ty(shape)));
+        }
         let merge = match self.named.direction {
             Direction::Input => "Input",
             Direction::Output => "Output",
         };
-        self.file.utility(Utility::Flatten, merge, [declared, flattened])
+        self.file.utility(Utility::Flatten, merge, [declared, ts.tuple(flattened)])
     }
 
+    /// An object's properties, like `title: string`.
     fn properties(&mut self, properties: &[Property]) -> Vec<TSSignature<'a>> {
         let ts = self.file.ts;
         let signatures = properties.iter().map(|property| {
@@ -310,6 +331,7 @@ impl<'p, 'a> Declaring<'p, 'a> {
             let name = self.key(property.key);
             self.file.origin(name.clone(), property.location);
 
+            // name the `title` in `{ Added: { title: string } }` as `Added:title`
             let outer = mem::replace(&mut self.name, name);
             let ty = self.ty(&property.shape);
             self.name = outer;
@@ -322,35 +344,6 @@ impl<'p, 'a> Declaring<'p, 'a> {
     /// The name of `key` in what's printing, as in [`Origins`].
     fn key(&self, key: &str) -> String {
         format!("{}:{key}", self.name)
-    }
-
-    fn union(&mut self, members: &[Shape]) -> TSType<'a> {
-        let ts = self.file.ts;
-        let mut members: Vec<_> = members.iter().flat_map(flat).collect();
-
-        // so `T | never` prints as `T`
-        members.retain(|member| !is_never(member));
-
-        // so `Option<Option<T>>` prints as `T | null`
-        members.dedup_by(|a, b| matches!((a, b), (Shape::Null, Shape::Null)));
-
-        ts.union(members.into_iter().map(|member| self.ty(member)))
-    }
-
-    /// `{ kind: "A", ... } | { kind: "B", ... }`
-    fn tagged(&mut self, tag: &str, variants: &[Variant]) -> TSType<'a> {
-        let ts = self.file.ts;
-
-        // so `A | $flatten.Output<{ kind: "B" }, [never]>` prints as `A`
-        let variants = variants.iter().filter(|variant| !flattens_never(&variant.object));
-
-        ts.union(variants.map(|variant| {
-            self.file.origin(self.key(tag), variant.location);
-            let name = ts.literal(variant.name);
-            let mut properties = vec![ts.property(SPAN, tag, Optionality::Required, name)];
-            properties.extend(self.properties(variant.object.properties));
-            self.object(properties, &variant.object.rest)
-        }))
     }
 
     /// `$.app.foo.Bar<...>`, or `$.app.foo.Bar.Input<...>` for an input.
@@ -367,28 +360,4 @@ fn path(named: &Named) -> Vec<&'static str> {
     path.push(named.name);
     path.extend(input);
     path
-}
-
-/// Flattens nested unions, so they print as one.
-fn flat(shape: &Shape) -> Vec<&Shape> {
-    match shape {
-        Shape::Union(members) => members.iter().flat_map(flat).collect(),
-        Shape::Marked(_, shape) => flat(shape),
-        shape => vec![shape],
-    }
-}
-
-/// Whether `shape` is `never`, or an object that flattens one.
-fn is_never(shape: &Shape) -> bool {
-    match shape {
-        Shape::Never => true,
-        Shape::Object(object) => flattens_never(object),
-        Shape::Marked(_, shape) => is_never(shape),
-        _ => false,
-    }
-}
-
-/// Flattened shapes are intersected, so one `never` makes the whole object `never`.
-fn flattens_never(object: &Object) -> bool {
-    matches!(object.rest, Rest::Flattened(shapes) if shapes.iter().any(is_never))
 }
