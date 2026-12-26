@@ -37,7 +37,7 @@ enum Xtask {
 
     /// Write all generated files and run all checks.
     Ci {
-        /// Skip formatting and generated files.
+        /// Skip formatting, which needs a nightly toolchain.
         #[arg(long)]
         prepared: bool,
     },
@@ -150,9 +150,9 @@ fn site() -> io::Result<()> {
 fn ci(prepared: bool) -> io::Result<()> {
     if !prepared {
         fmt(true)?;
-        generate()?;
     }
 
+    generate()?;
     lint()?;
     test()
 }

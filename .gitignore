@@ -5,6 +5,7 @@
 node_modules/
 /packages/*/dist/
 *.tsbuildinfo
+*.d.ts.map
 
 # rust
 /target/
