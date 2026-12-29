@@ -3,6 +3,7 @@
 mod error;
 mod router;
 mod session;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod wire;

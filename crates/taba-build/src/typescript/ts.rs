@@ -405,11 +405,27 @@ impl<'a> Ts<'a> {
 
     /// `members` joined by `|`, or `never` for none.
     pub(super) fn union(self, members: impl IntoIterator<Item = TSType<'a>>) -> TSType<'a> {
-        let mut members = ArenaVec::from_iter_in(members, self.ast);
-        match members.len() {
+        // so `A | (B | C)` prints as `A | B | C`
+        let mut union = ArenaVec::new_in(self.ast);
+        for member in members {
+            match member {
+                TSType::TSUnionType(inner) => union.extend(inner.unbox().types),
+                member => union.push(member),
+            }
+        }
+
+        // so `T | never` prints as `T`
+        union.retain(|member| !matches!(member, TSType::TSNeverKeyword(_)));
+
+        // so `T | null | null` prints as `T | null`
+        union.dedup_by(|a, b| {
+            matches!((a, b), (TSType::TSNullKeyword(_), TSType::TSNullKeyword(_)))
+        });
+
+        match union.len() {
             0 => self.never(),
-            1 => members.remove(0),
-            _ => TSType::new_ts_union_type(SPAN, members, self.ast),
+            1 => union.remove(0),
+            _ => TSType::new_ts_union_type(SPAN, union, self.ast),
         }
     }
 

@@ -1,21 +1,21 @@
 //! A session, as a transport drives it.
 
-use alloc::{borrow::ToOwned, collections::BTreeMap, string::String, sync::Arc};
-use core::{any::Any, panic::AssertUnwindSafe, pin::pin};
+use alloc::{borrow::ToOwned, string::String, sync::Arc};
+use core::{any::Any, panic::AssertUnwindSafe};
 
-use futures_util::{FutureExt, Stream, StreamExt};
+use futures_util::{FutureExt, StreamExt, future::lazy};
 use tokio::{
     runtime::Handle,
     sync::{
-        Semaphore,
+        Mutex as TokioMutex,
         mpsc::{self, Receiver, Sender},
     },
 };
-use tokio_util::task::JoinMap;
 
 use super::{
     Router,
-    wire::{Answer, Header, Kind, Message, Messages, Outcome, Rejection, SafeInteger, Start},
+    tasks::Tasks,
+    wire::{Answer, Header, Kind, Message, Messages, Outcome, Rejection, Start},
 };
 
 /// One page's requests, answered by a [`Router`].
@@ -25,133 +25,71 @@ use super::{
 #[derive(Debug)]
 pub struct Session {
     router: Arc<Router>,
-    runtime: Handle,
-
-    /// Tasks post answers to it, and a poll takes them from `poll`.
-    mailbox: Mailbox,
-
-    /// How many `next`s each running async iterator hasn't answered yet.
-    nexts: BTreeMap<SafeInteger, Arc<Semaphore>>,
+    tasks: Tasks,
+    sender: Sender<Answer>,
 
     /// Held across a poll's wait, so a second poll waits its turn.
-    poll: Arc<tokio::sync::Mutex<Receiver<Answer>>>,
-
-    /// Dropping it aborts every call and async iterator still running.
-    tasks: JoinMap<SafeInteger, ()>,
+    receiver: Arc<TokioMutex<Receiver<Answer>>>,
 }
 
 impl Session {
     /// A session whose handlers run on `runtime`.
     pub fn new(router: Arc<Router>, runtime: Handle) -> Self {
-        // answers wait in their own tasks, where a cancel can still drop them
-        let (mailbox, poll) = mpsc::channel(1);
-        Self {
-            router,
-            runtime,
-            mailbox: Mailbox(mailbox),
-            nexts: BTreeMap::new(),
-            poll: Arc::new(tokio::sync::Mutex::new(poll)),
-            tasks: JoinMap::new(),
-        }
+        // one at a time, so a cancel can still drop the rest
+        let (sender, receiver) = mpsc::channel(1);
+        let receiver = Arc::new(TokioMutex::new(receiver));
+        Self { router, tasks: Tasks::new(runtime), sender, receiver }
     }
 
     /// Applies each message, in the order sent.
     pub fn send(&mut self, Messages(messages): Messages) {
-        self.remove_finished();
         for message in messages {
-            self.apply(message);
+            match message {
+                Message::Start(start) => self.start(start),
+                Message::Next(id) => self.tasks.next(id),
+                Message::Cancel(id) => self.tasks.cancel(id),
+            }
         }
     }
 
-    /// The next answer, once there is one, or `None` once the session ends.
+    /// Waits for the next answer, returning `None` once the session ends.
     pub fn poll(&self) -> impl Future<Output = Option<Answer>> + Send + use<> {
-        let poll = Arc::clone(&self.poll);
-        async move { poll.lock().await.recv().await }
-    }
-
-    fn remove_finished(&mut self) {
-        while let Some((id, _)) = self.tasks.try_join_next() {
-            self.nexts.remove(&id);
-        }
-    }
-
-    /// Starts, pulls or cancels one request.
-    fn apply(&mut self, message: Message<Start>) {
-        match message {
-            Message::Start(start) => self.start(start),
-            Message::Next(id) => {
-                if let Some(nexts) = self.nexts.get(&id) {
-                    nexts.add_permits(1);
-                }
-            }
-            Message::Cancel(id) => {
-                self.tasks.abort(&id);
-                self.nexts.remove(&id);
-            }
-        }
+        let receiver = Arc::clone(&self.receiver);
+        async move { receiver.lock().await.recv().await }
     }
 
     fn start(&mut self, Start { header, request }: Start) {
         let Header { id, kind, procedure } = header;
         let router = Arc::clone(&self.router);
-        let mailbox = self.mailbox.clone();
+        let sender = self.sender.clone();
         match kind {
-            Kind::Call => {
-                let task = async move {
-                    let outcome = guarded(router.call(&procedure, request)).await;
-                    mailbox.post(Answer::Call(id, outcome)).await;
-                };
-                self.tasks.spawn_on(id, task, &self.runtime);
-            }
-            Kind::AsyncIter => {
-                // handler lazily starts at first `next`
-                let outcomes =
-                    async move { router.async_iter(&procedure, request) }.flatten_stream();
+            Kind::Call => self.tasks.spawn(id, async move {
+                let outcome = catch_panic(router.call(&procedure, request)).await;
+                // ignore the error, nobody is waiting if the session ended
+                let _ = sender.send(Answer::Call(id, outcome)).await;
+            }),
+            Kind::AsyncIter => self.tasks.spawn_async_iter(id, |mut nexts| async move {
+                // lazy so `catch_panic` covers the handler too
+                let mut outcomes =
+                    lazy(|_| router.async_iter(&procedure, request)).flatten_stream();
 
-                let nexts = Arc::new(Semaphore::new(0));
-                let task = mailbox.deliver(id, outcomes, Arc::clone(&nexts));
-                self.tasks.spawn_on(id, task, &self.runtime);
-                self.nexts.insert(id, nexts);
-            }
+                // answer each `Message::Next` until an outcome isn't a value
+                while let Some(()) = nexts.recv().await {
+                    let outcome = catch_panic(outcomes.next()).await;
+                    let is_last = !matches!(outcome, Some(Outcome::Value(_)));
+                    let _ = sender.send(Answer::Next(id, outcome)).await;
+                    if is_last {
+                        break;
+                    }
+                }
+            }),
         }
     }
 }
 
-/// Where a session's tasks post their answers.
-#[derive(Clone, Debug)]
-struct Mailbox(Sender<Answer>);
-
-impl Mailbox {
-    /// Waits for room, then posts `answer`.
-    async fn post(&self, answer: Answer) {
-        // send fails only once the session ends and drops the receiver
-        let _ = self.0.send(answer).await;
-    }
-
-    /// Answers each `next` with the async iterator's next outcome, until one isn't a value.
-    async fn deliver(
-        self,
-        id: SafeInteger,
-        outcomes: impl Stream<Item = Outcome>,
-        nexts: Arc<Semaphore>,
-    ) {
-        let mut outcomes = pin!(outcomes);
-        while let Ok(owed) = nexts.acquire().await {
-            owed.forget();
-
-            let outcome = guarded(outcomes.next()).await;
-            let is_last = !matches!(outcome, Some(Outcome::Value(_)));
-            self.post(Answer::Next(id, outcome)).await;
-            if is_last {
-                return;
-            }
-        }
-    }
-}
-
-/// Awaits `outcome`, rejecting the request if the app's code panics.
-async fn guarded<T: From<Outcome>>(outcome: impl Future<Output = T>) -> T {
-    AssertUnwindSafe(outcome).catch_unwind().await.unwrap_or_else(|payload| {
+/// Awaits `future`, rejecting the request if it panics.
+async fn catch_panic<T: From<Outcome>>(future: impl Future<Output = T>) -> T {
+    AssertUnwindSafe(future).catch_unwind().await.unwrap_or_else(|payload| {
         let message = panic_message(&*payload).to_owned();
         Outcome::Reject(Rejection::Panic(message)).into()
     })
