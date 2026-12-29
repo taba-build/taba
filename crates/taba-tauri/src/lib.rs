@@ -11,8 +11,7 @@ use std::{
 use serde_core::Deserialize as _;
 use taba::rpc::{Answer, Messages, Router, Session};
 use tauri::{
-    App, Builder, Context, Runtime, WindowEvent,
-    async_runtime::{self, TokioHandle},
+    App, Builder, Context, Runtime, WindowEvent, async_runtime,
     ipc::{Invoke, InvokeBody, InvokeError, InvokeMessage},
 };
 
@@ -20,9 +19,6 @@ use tauri::{
 ///
 /// This overwrites any previous `invoke_handler`, so all previous commands reject as not found.
 /// If you want those commands handled, pass them to [`WithTaba::with_fallback`] instead.
-///
-/// Making one takes Tauri's async runtime, so an app that sets its own with
-/// [`tauri::async_runtime::set`] has to do so first.
 pub struct WithTaba<R: Runtime>(Builder<R>);
 
 impl<R: Runtime> WithTaba<R> {
@@ -36,8 +32,7 @@ impl<R: Runtime> WithTaba<R> {
     where
         F: Fn(Invoke<R>) -> bool + Send + Sync + 'static,
     {
-        let runtime = async_runtime::handle().inner().clone();
-        let sessions = Arc::new(Sessions::new(router, runtime));
+        let sessions = Arc::new(Sessions::new(router));
         let destroyed = Arc::clone(&sessions);
         let builder = builder
             .on_window_event(move |window, event| {
@@ -130,12 +125,11 @@ where
 struct Sessions {
     inner: Mutex<Inner>,
     router: Arc<Router>,
-    runtime: TokioHandle,
 }
 
 impl Sessions {
-    fn new(router: Router, runtime: TokioHandle) -> Self {
-        Self { inner: Mutex::default(), router: Arc::new(router), runtime }
+    fn new(router: Router) -> Self {
+        Self { inner: Mutex::default(), router: Arc::new(router) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -143,7 +137,8 @@ impl Sessions {
     }
 
     fn connect(&self, label: &str) -> String {
-        let session = Session::new(Arc::clone(&self.router), self.runtime.clone());
+        let (session, running) = Session::new(Arc::clone(&self.router));
+        async_runtime::spawn(running);
         self.lock().connect(label, session)
     }
 
@@ -152,8 +147,7 @@ impl Sessions {
         message: &InvokeMessage<R>,
         messages: Messages,
     ) -> Result<(), InvokeError> {
-        self.lock().get(message)?.send(messages);
-        Ok(())
+        self.lock().get(message)?.send(messages).map_err(InvokeError::from_error)
     }
 
     fn poll<R: Runtime>(
@@ -161,7 +155,7 @@ impl Sessions {
         message: &InvokeMessage<R>,
     ) -> impl Future<Output = Result<Answer, InvokeError>> + Send + use<R> {
         let poll = self.lock().get(message).map(|session| session.poll());
-        async move { poll?.await.ok_or_else(ended) }
+        async move { poll?.await.map_err(InvokeError::from_error) }
     }
 
     fn end(&self, label: &str) {

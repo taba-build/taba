@@ -1,21 +1,17 @@
 //! A session, as a transport drives it.
 
-use alloc::{borrow::ToOwned, string::String, sync::Arc};
-use core::{any::Any, panic::AssertUnwindSafe};
+use alloc::sync::Arc;
 
-use futures_util::{FutureExt, StreamExt, future::lazy};
-use tokio::{
-    runtime::Handle,
-    sync::{
-        Mutex as TokioMutex,
-        mpsc::{self, Receiver, Sender},
-    },
+use futures_util::{FutureExt, future::lazy};
+use tokio::sync::{
+    Mutex as TokioMutex,
+    mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender},
 };
 
 use super::{
-    Router,
+    Error, Router,
     tasks::Tasks,
-    wire::{Answer, Ask, Message, Messages, Outcome, Rejection, Reply, SafeInteger, Start, Step},
+    wire::{Answer, Ask, Message, Messages, SafeInteger, Start},
 };
 
 /// One page's requests, answered by a [`Router`].
@@ -24,91 +20,118 @@ use super::{
 /// async iterator still running.
 #[derive(Debug)]
 pub struct Session {
-    router: Arc<Router>,
-    tasks: Tasks,
-    sender: Sender<Answer>,
+    messages: UnboundedSender<Messages>,
 
     /// Held across a poll's wait, so a second poll waits its turn.
-    receiver: Arc<TokioMutex<Receiver<Answer>>>,
+    answers: Arc<TokioMutex<Receiver<Result<Answer, Error>>>>,
 }
 
 impl Session {
-    /// A session whose handlers run on `runtime`.
-    pub fn new(router: Arc<Router>, runtime: Handle) -> Self {
+    /// Creates a session and the future that runs it.
+    ///
+    /// Spawn the future on tokio, nothing gets answered until then.
+    pub fn new(router: Arc<Router>) -> (Self, impl Future<Output = ()> + Send + use<>) {
+        // uses more memory if messages pile up, but `send` never waits for room
+        let (messages, receiver) = mpsc::unbounded_channel();
+
         // one at a time, so a cancel can still drop the rest
-        let (sender, receiver) = mpsc::channel(1);
-        let receiver = Arc::new(TokioMutex::new(receiver));
-        Self { router, tasks: Tasks::new(runtime), sender, receiver }
+        let (sender, answers) = mpsc::channel(1);
+
+        let session = Self { messages, answers: Arc::new(TokioMutex::new(answers)) };
+        let session_loop = SessionLoop { router, tasks: Tasks::default(), answers: sender };
+        (session, session_loop.run(receiver))
     }
 
     /// Applies each message, in the order sent.
-    pub fn send(&mut self, Messages(messages): Messages) {
+    ///
+    /// # Errors
+    ///
+    /// The session ended.
+    pub fn send(&self, messages: Messages) -> Result<(), Error> {
+        self.messages.send(messages).map_err(|_| Error::ended())
+    }
+
+    /// Waits for the next answer.
+    ///
+    /// # Errors
+    ///
+    /// The session ended.
+    pub fn poll(&self) -> impl Future<Output = Result<Answer, Error>> + Send + use<> {
+        let answers = Arc::clone(&self.answers);
+        async move { answers.lock().await.recv().await.unwrap_or_else(|| Err(Error::ended())) }
+    }
+}
+
+/// Owns everything a session is running.
+struct SessionLoop {
+    router: Arc<Router>,
+    tasks: Tasks,
+    answers: Sender<Result<Answer, Error>>,
+}
+
+impl SessionLoop {
+    /// Runs until the [`Session`] is dropped or has to end.
+    async fn run(mut self, mut messages: UnboundedReceiver<Messages>) {
+        while let Ok(()) = self.step(&mut messages).await {}
+    }
+
+    /// Handles whatever comes next.
+    ///
+    /// # Errors
+    ///
+    /// The session ended.
+    async fn step(&mut self, messages: &mut UnboundedReceiver<Messages>) -> Result<(), Error> {
+        tokio::select! {
+            biased; // TypeScript might be canceling something that's about to answer
+
+            messages = messages.recv() => {
+                if let Err(error) = self.apply(messages.ok_or_else(Error::ended)?) {
+                    self.answers.send(Err(error)).await.map_err(|_| Error::ended())?;
+                    return Err(Error::ended());
+                }
+            }
+
+            answered = answer(&self.answers, &mut self.tasks) => answered?,
+        }
+
+        Ok(())
+    }
+
+    fn apply(&mut self, Messages(messages): Messages) -> Result<(), Error> {
         for Message { id, ask } in messages {
             match ask {
                 Ask::Call(start) => self.call(id, start),
                 Ask::AsyncIter(start) => self.async_iter(id, start),
-                Ask::Next => self.tasks.next(id),
+                Ask::Next => self.tasks.next(id)?,
                 Ask::Cancel => self.tasks.cancel(id),
             }
         }
-    }
 
-    /// Waits for the next answer, returning `None` once the session ends.
-    pub fn poll(&self) -> impl Future<Output = Option<Answer>> + Send + use<> {
-        let receiver = Arc::clone(&self.receiver);
-        async move { receiver.lock().await.recv().await }
+        Ok(())
     }
 
     fn call(&mut self, id: SafeInteger, Start { procedure, request }: Start) {
         let router = Arc::clone(&self.router);
-        let sender = self.sender.clone();
-        self.tasks.spawn(id, async move {
-            let outcome = catch_panic(router.call(&procedure, request)).await;
-            // ignore the error, nobody is waiting if the session ended
-            let _ = sender.send(Answer { id, reply: Reply::Call(outcome) }).await;
-        });
+
+        // the task has to own everything it uses
+        self.tasks.call(id, async move { router.call(&procedure, request).await });
     }
 
     fn async_iter(&mut self, id: SafeInteger, Start { procedure, request }: Start) {
         let router = Arc::clone(&self.router);
-        let sender = self.sender.clone();
-        self.tasks.spawn_async_iter(id, |mut nexts| async move {
-            // lazy so `catch_panic` covers the handler too
-            let mut outcomes = lazy(|_| router.async_iter(&procedure, request)).flatten_stream();
 
-            // answer each `Ask::Next` until an outcome isn't a value
-            while let Some(()) = nexts.recv().await {
-                let step = match catch_panic(outcomes.next()).await {
-                    Some(Outcome::Ok(value)) => Step::Next(value),
-                    last => Step::End(last),
-                };
-                let is_last = matches!(step, Step::End(_));
-                let _ = sender.send(Answer { id, reply: Reply::AsyncIter(step) }).await;
-                if is_last {
-                    break;
-                }
-            }
-        });
+        // lazy so the handler starts in its own task
+        let stream = lazy(move |_| router.async_iter(&procedure, request));
+        self.tasks.async_iter(id, stream.flatten_stream());
     }
 }
 
-/// Awaits `future`, rejecting the request if it panics.
-async fn catch_panic<T: From<Outcome>>(future: impl Future<Output = T>) -> T {
-    AssertUnwindSafe(future).catch_unwind().await.unwrap_or_else(|payload| {
-        let message = panic_message(&*payload).to_owned();
-        Outcome::Reject(Rejection::Panic(message)).into()
-    })
-}
-
-/// Taken from `std::panicking::payload_as_str`.
-fn panic_message(payload: &(dyn Any + Send)) -> &str {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        message
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message
-    } else {
-        "Box<dyn Any>"
-    }
+/// Answers the next request to finish.
+async fn answer(answers: &Sender<Result<Answer, Error>>, tasks: &mut Tasks) -> Result<(), Error> {
+    // wait for room first, a finished request can still be canceled until then
+    let room = answers.reserve().await.map_err(|_| Error::ended())?;
+    room.send(Ok(tasks.answer().await));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -118,7 +141,7 @@ mod tests {
         vec::Vec,
     };
     use core::{
-        future::{pending, ready},
+        future::{Ready, pending, ready},
         time::Duration,
     };
 
@@ -127,7 +150,7 @@ mod tests {
     use tokio::{
         runtime::{Builder, Runtime},
         task::yield_now,
-        time::timeout,
+        time::{sleep, timeout},
     };
 
     use super::Session;
@@ -149,14 +172,15 @@ mod tests {
         fn new(router: Router) -> Self {
             let runtime =
                 Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
-            let session = Session::new(router.into(), runtime.handle().clone());
+            let (session, running) = Session::new(router.into());
+            runtime.spawn(running);
             Self { runtime, session }
         }
 
         /// Sends each value on its own line.
         fn send(&mut self, lines: Value) {
             let lines: Vec<_> = lines.as_array().unwrap().iter().map(Value::to_string).collect();
-            self.session.send(Messages::parse(lines.join("\n").as_bytes()).unwrap());
+            self.session.send(Messages::parse(lines.join("\n").as_bytes()).unwrap()).unwrap();
         }
 
         /// The next answer as JSON, or why there's none.
@@ -167,7 +191,8 @@ mod tests {
             let poll = self.session.poll();
             let poll = async { timeout(Duration::from_secs(1), poll).await };
             match self.runtime.block_on(poll) {
-                Ok(answer) => serde_json::to_string(&answer).unwrap(),
+                Ok(Ok(answer)) => serde_json::to_string(&answer).unwrap(),
+                Ok(Err(error)) => error.to_string(),
                 Err(_) => "no answer is coming".to_string(),
             }
         }
@@ -215,8 +240,9 @@ mod tests {
         "#);
     }
 
+    /// We'd rather fail loudly on a bug than leave TypeScript waiting forever.
     #[test]
-    fn an_async_iter_answers_every_next() {
+    fn a_second_next_before_an_answer_ends_the_session() {
         let ore = |_: Ore| stream::iter([Ok(3), Ok(6)]);
         let buy = |_: Buy| ready(Ok(10));
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
@@ -229,10 +255,10 @@ mod tests {
         ]);
         backend.send(batch);
         let answers = [backend.poll(), backend.poll()];
-        insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":3}}}
-        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":6}}}
-        "#);
+        insta::assert_snapshot!(answers.join("\n"), @r"
+        async iterator 0 got another `Next` before answering the last one
+        this session has ended
+        ");
     }
 
     #[test]
@@ -275,12 +301,34 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_rejects_only_its_request() {
+    fn a_cancel_drops_a_finished_answer() {
+        let buy = |_: Buy| ready(Ok(10));
+        let builder = Router::builder([Procedures::new().declare::<Buy>()]);
+        let mut backend = Backend::new(builder.handle(buy).build().unwrap());
+        let batch = json!([
+            { "id": 0, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
+            { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
+        ]);
+        backend.send(batch);
+
+        // let both calls finish before anyone polls
+        backend.runtime.block_on(async { sleep(Duration::from_secs(1)).await });
+        backend.send(json!([{ "id": 1, "ask": { "kind": "Cancel" } }]));
+
+        let answers = [backend.poll(), backend.poll()];
+        insta::assert_snapshot!(answers.join("\n"), @r#"
+        {"id":0,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
+        no answer is coming
+        "#);
+    }
+
+    #[test]
+    fn a_panic_rejects_its_request() {
         let depth = 3;
         let ore = move |_: Ore| -> Empty<Result<u32, Never>> {
             panic!("the mine flooded at depth {depth}")
         };
-        let buy = |_: Buy| ready(Ok(10));
+        let buy = |_: Buy| -> Ready<Result<u32, BuyError>> { panic!("the drill broke") };
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
         let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let batches = [
@@ -296,7 +344,7 @@ mod tests {
         });
         insta::assert_snapshot!(answers.join("\n"), @r#"
         {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}}}}
-        {"id":1,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Reject","value":{"kind":"Panic","value":"the drill broke"}}}}
         "#);
     }
 
@@ -320,6 +368,6 @@ mod tests {
         let Backend { runtime, session } = Backend::new(Router::builder([]).build().unwrap());
         let poll = session.poll();
         drop(session);
-        assert!(runtime.block_on(poll).is_none());
+        insta::assert_snapshot!(runtime.block_on(poll).unwrap_err(), @"this session has ended");
     }
 }

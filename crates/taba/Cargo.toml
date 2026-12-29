@@ -23,7 +23,7 @@ serde = { workspace = true, optional = true, features = ["alloc", "derive"] }
 serde_core.workspace = true
 serde_json = { workspace = true, features = ["alloc", "raw_value"] }
 taba-derive = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["rt", "sync"] }
+tokio = { workspace = true, optional = true, features = ["macros", "rt", "sync"] }
 tokio-util = { workspace = true, optional = true, features = ["join-map"] }
 
 # enforce the pin for things that depend directly on taba-derive, see https://github.com/matklad/macro-dep-test

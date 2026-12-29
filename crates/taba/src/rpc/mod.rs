@@ -1,6 +1,7 @@
 //! Taba's RPC
 
 mod error;
+mod panics;
 mod router;
 mod session;
 mod tasks;

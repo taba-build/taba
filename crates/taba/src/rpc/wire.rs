@@ -12,6 +12,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
+use core::fmt;
 
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -31,6 +32,12 @@ pub struct SafeInteger(u64);
 impl SafeInteger {
     /// <code>[Number.MAX_SAFE_INTEGER](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) 2<sup>53</sup> – 1</code>.
     const MAX: u64 = (1 << 53) - 1;
+}
+
+impl fmt::Display for SafeInteger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 impl Serialize for SafeInteger {
@@ -342,8 +349,8 @@ mod tests {
         let bodies = [r#"{"batch":[]}"#.into(), call.to_string()];
         let errors = bodies.map(|body| Messages::parse(body.as_bytes()).unwrap_err().to_string());
         insta::assert_snapshot!(errors.join("\n"), @"
-        can't read what was sent: missing field `id` at line 1 column 12
-        can't read what was sent: no request for `buy`
+        can't parse a message: missing field `id` at line 1 column 12
+        `buy` was sent without a request
         ");
     }
 }
