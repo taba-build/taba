@@ -5,6 +5,7 @@ import type { taba } from "#taba/index.js";
 type Outcome = taba.rpc.wire.Outcome;
 type Header = taba.rpc.wire.Header.Input;
 type Message<T> = taba.rpc.wire.Message.Input<T>;
+type Step = taba.rpc.wire.Step;
 
 type Start = { header: Header; json: string };
 
@@ -20,7 +21,7 @@ const encoder = new TextEncoder();
 export function overTransport(transport: Transport): Session {
   const mailbox: Message<Start>[] = [];
   const calls: Waiters<Outcome> = new Map();
-  const iterators: Waiters<Outcome | null> = new Map();
+  const iterators: Waiters<Step> = new Map();
   const connected = transport.connect();
   let flushing = false;
   let nextId = 0;
@@ -68,18 +69,14 @@ export function overTransport(transport: Transport): Session {
     const session = await connected;
 
     for (;;) {
-      const answer = await session.poll();
-      switch (answer.kind) {
-        case "Call": {
-          const [id, outcome] = answer.value;
-          take(calls, id)?.resolve(outcome);
+      const { id, reply } = await session.poll();
+      switch (reply.kind) {
+        case "Call":
+          take(calls, id)?.resolve(reply.value);
           break;
-        }
-        case "Next": {
-          const [id, outcome] = answer.value;
-          take(iterators, id)?.resolve(outcome);
+        case "AsyncIter":
+          take(iterators, id)?.resolve(reply.value);
           break;
-        }
       }
     }
   }
@@ -115,10 +112,16 @@ export function overTransport(transport: Transport): Session {
       try {
         while (running) {
           queue({ kind: "Next", value: id });
-          const outcome = await wait(iterators, id);
-          running = outcome?.kind === "Value"; // any other outcome is the last
-          if (outcome === null) return;
-          yield outcome;
+          const step = await wait(iterators, id);
+          switch (step.kind) {
+            case "Next":
+              yield { kind: "Value", value: step.value };
+              break;
+            case "End":
+              running = false;
+              if (step.value) yield step.value;
+              break;
+          }
         }
       } finally {
         signal.removeEventListener("abort", cancel);

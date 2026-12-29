@@ -15,7 +15,7 @@ use tokio::{
 use super::{
     Router,
     tasks::Tasks,
-    wire::{Answer, Header, Kind, Message, Messages, Outcome, Rejection, Start},
+    wire::{Answer, Header, Kind, Message, Messages, Outcome, Rejection, Reply, Start, Step},
 };
 
 /// One page's requests, answered by a [`Router`].
@@ -66,7 +66,7 @@ impl Session {
             Kind::Call => self.tasks.spawn(id, async move {
                 let outcome = catch_panic(router.call(&procedure, request)).await;
                 // ignore the error, nobody is waiting if the session ended
-                let _ = sender.send(Answer::Call(id, outcome)).await;
+                let _ = sender.send(Answer { id, reply: Reply::Call(outcome) }).await;
             }),
             Kind::AsyncIter => self.tasks.spawn_async_iter(id, |mut nexts| async move {
                 // lazy so `catch_panic` covers the handler too
@@ -75,9 +75,12 @@ impl Session {
 
                 // answer each `Message::Next` until an outcome isn't a value
                 while let Some(()) = nexts.recv().await {
-                    let outcome = catch_panic(outcomes.next()).await;
-                    let is_last = !matches!(outcome, Some(Outcome::Value(_)));
-                    let _ = sender.send(Answer::Next(id, outcome)).await;
+                    let step = match catch_panic(outcomes.next()).await {
+                        Some(Outcome::Value(value)) => Step::Next(value),
+                        last => Step::End(last),
+                    };
+                    let is_last = matches!(step, Step::End(_));
+                    let _ = sender.send(Answer { id, reply: Reply::AsyncIter(step) }).await;
                     if is_last {
                         break;
                     }
@@ -175,7 +178,7 @@ mod tests {
         let mut backend = Backend::new(builder.handle(buy).build().unwrap());
         let call = json!([{ "kind": "Start", "value": { "id": 42, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]);
         backend.send(call);
-        insta::assert_snapshot!(backend.poll(), @r#"{"kind":"Call","value":[42,{"kind":"Value","value":3}]}"#);
+        insta::assert_snapshot!(backend.poll(), @r#"{"id":42,"reply":{"kind":"Call","value":{"kind":"Value","value":3}}}"#);
     }
 
     #[test]
@@ -202,11 +205,11 @@ mod tests {
             backend.poll()
         });
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"kind":"Call","value":[1,{"kind":"Value","value":10}]}
-        {"kind":"Next","value":[0,{"kind":"Value","value":3}]}
-        {"kind":"Call","value":[2,{"kind":"Value","value":10}]}
-        {"kind":"Next","value":[0,{"kind":"Value","value":6}]}
-        {"kind":"Next","value":[0,null]}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
+        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":3}}}
+        {"id":2,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
+        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":6}}}
+        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":null}}}
         "#);
     }
 
@@ -225,8 +228,8 @@ mod tests {
         backend.send(batch);
         let answers = [backend.poll(), backend.poll()];
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"kind":"Next","value":[0,{"kind":"Value","value":3}]}
-        {"kind":"Next","value":[0,{"kind":"Value","value":6}]}
+        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":3}}}
+        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":6}}}
         "#);
     }
 
@@ -248,8 +251,8 @@ mod tests {
             backend.poll()
         });
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"kind":"Call","value":[1,{"kind":"Value","value":10}]}
-        {"kind":"Next","value":[0,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}]}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
+        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}}}}
         "#);
     }
 
@@ -266,7 +269,7 @@ mod tests {
             { "kind": "Next", "value": 0 },
         ]);
         backend.send(batch);
-        insta::assert_snapshot!(backend.poll(), @r#"{"kind":"Call","value":[1,{"kind":"Value","value":10}]}"#);
+        insta::assert_snapshot!(backend.poll(), @r#"{"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}"#);
     }
 
     #[test]
@@ -290,8 +293,8 @@ mod tests {
             backend.poll()
         });
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"kind":"Next","value":[0,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}]}
-        {"kind":"Call","value":[1,{"kind":"Value","value":10}]}
+        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}}}}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
         "#);
     }
 

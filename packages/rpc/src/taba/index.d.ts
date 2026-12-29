@@ -13,15 +13,10 @@ declare namespace serde_json.value {
 }
 declare namespace taba.rpc.wire {
   /** What TypeScript gets from a poll. */
-  export type Answer =
-    | {
-        kind: "Call";
-        value: [number, $.taba.rpc.wire.Outcome];
-      }
-    | {
-        kind: "Next";
-        value: [number, $.taba.rpc.wire.Outcome | null];
-      };
+  export type Answer = {
+    id: number;
+    reply: $.taba.rpc.wire.Reply;
+  };
   export namespace Header {
     /**
      * Everything about a request except its JSON.
@@ -89,6 +84,26 @@ declare namespace taba.rpc.wire {
     | {
         kind: "Panic";
         value: string;
+      };
+  /** What happened to a request. */
+  export type Reply =
+    | {
+        kind: "Call";
+        value: $.taba.rpc.wire.Outcome;
+      }
+    | {
+        kind: "AsyncIter";
+        value: $.taba.rpc.wire.Step;
+      };
+  /** What an async iterator gets for each [`Message::Next`]. */
+  export type Step =
+    | {
+        kind: "Next";
+        value: $.serde_json.value.Value;
+      }
+    | {
+        kind: "End";
+        value: $.taba.rpc.wire.Outcome | null;
       };
 }
 export type { serde_json, taba };

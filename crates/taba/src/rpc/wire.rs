@@ -85,10 +85,10 @@ pub struct Header {
 /// How to answer a request.
 #[derive(Debug, Deserialize, Input)]
 pub(crate) enum Kind {
-    /// With an [`Answer::Call`].
+    /// With a [`Reply::Call`].
     Call,
 
-    /// With an [`Answer::Next`] for each [`Message::Next`].
+    /// With a [`Reply::AsyncIter`] for each [`Message::Next`], until a [`Step::End`].
     AsyncIter,
 }
 
@@ -150,15 +150,31 @@ impl Messages {
 
 /// What TypeScript gets from a poll.
 #[derive(Debug, Serialize, Output)]
+pub struct Answer {
+    pub(crate) id: SafeInteger,
+    pub(crate) reply: Reply,
+}
+
+/// What happened to a request.
+#[derive(Debug, Serialize, Output)]
 #[serde(tag = "kind", content = "value")]
-pub enum Answer {
+pub(crate) enum Reply {
     /// How a call went.
-    Call(SafeInteger, Outcome),
+    Call(Outcome),
 
     /// How a [`Message::Next`] went.
-    ///
-    /// Anything but an [`Outcome::Value`] ends the async iterator.
-    Next(SafeInteger, Option<Outcome>),
+    AsyncIter(Step),
+}
+
+/// What an async iterator gets for each [`Message::Next`].
+#[derive(Debug, Serialize, Output)]
+#[serde(tag = "kind", content = "value")]
+pub(crate) enum Step {
+    /// The next value.
+    Next(Box<RawValue>),
+
+    /// The end, with the error or rejection that caused it, if any.
+    End(Option<Outcome>),
 }
 
 /// A handler's result, or why there isn't one.
@@ -210,7 +226,7 @@ mod tests {
 
     use serde_json::value::RawValue;
 
-    use super::{Answer, Messages, Outcome, Rejection, SafeInteger};
+    use super::{Answer, Messages, Outcome, Rejection, Reply, SafeInteger, Step};
 
     /// [`Number.MAX_SAFE_INTEGER`]'s example.
     ///
@@ -289,36 +305,38 @@ mod tests {
     #[test]
     fn every_answer_kind() {
         let json = |json: &str| RawValue::from_string(json.into()).unwrap();
+        let answer =
+            |id, reply| serde_json::to_string(&Answer { id: SafeInteger(id), reply }).unwrap();
         let answers = [
-            Answer::Call(SafeInteger(0), Outcome::Value(json("4"))),
-            Answer::Call(SafeInteger(1), Outcome::Error(json(r#""not enough ore""#))),
-            Answer::Next(SafeInteger(2), None),
-            Answer::Call(
-                SafeInteger(3),
-                Outcome::Reject(Rejection::Unknown("no handler for `sell`".into())),
+            answer(0, Reply::Call(Outcome::Value(json("4")))),
+            answer(1, Reply::Call(Outcome::Error(json(r#""not enough ore""#)))),
+            answer(2, Reply::AsyncIter(Step::Next(json("7")))),
+            answer(2, Reply::AsyncIter(Step::End(None))),
+            answer(
+                3,
+                Reply::Call(Outcome::Reject(Rejection::Unknown("no handler for `sell`".into()))),
             ),
-            Answer::Call(
-                SafeInteger(4),
-                Outcome::Reject(Rejection::Invalid("trailing comma".into())),
+            answer(4, Reply::Call(Outcome::Reject(Rejection::Invalid("trailing comma".into())))),
+            answer(
+                5,
+                Reply::Call(Outcome::Reject(Rejection::Unencodable("key must be a string".into()))),
             ),
-            Answer::Call(
-                SafeInteger(5),
-                Outcome::Reject(Rejection::Unencodable("key must be a string".into())),
-            ),
-            Answer::Call(
-                SafeInteger(6),
-                Outcome::Reject(Rejection::Panic("the mine flooded".into())),
+            answer(
+                6,
+                Reply::AsyncIter(Step::End(Some(Outcome::Reject(Rejection::Panic(
+                    "the mine flooded".into(),
+                ))))),
             ),
         ];
-        let answers = answers.map(|answer| serde_json::to_string(&answer).unwrap());
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"kind":"Call","value":[0,{"kind":"Value","value":4}]}
-        {"kind":"Call","value":[1,{"kind":"Error","value":"not enough ore"}]}
-        {"kind":"Next","value":[2,null]}
-        {"kind":"Call","value":[3,{"kind":"Reject","value":{"kind":"Unknown","value":"no handler for `sell`"}}]}
-        {"kind":"Call","value":[4,{"kind":"Reject","value":{"kind":"Invalid","value":"trailing comma"}}]}
-        {"kind":"Call","value":[5,{"kind":"Reject","value":{"kind":"Unencodable","value":"key must be a string"}}]}
-        {"kind":"Call","value":[6,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}]}
+        {"id":0,"reply":{"kind":"Call","value":{"kind":"Value","value":4}}}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Error","value":"not enough ore"}}}
+        {"id":2,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":7}}}
+        {"id":2,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":null}}}
+        {"id":3,"reply":{"kind":"Call","value":{"kind":"Reject","value":{"kind":"Unknown","value":"no handler for `sell`"}}}}
+        {"id":4,"reply":{"kind":"Call","value":{"kind":"Reject","value":{"kind":"Invalid","value":"trailing comma"}}}}
+        {"id":5,"reply":{"kind":"Call","value":{"kind":"Reject","value":{"kind":"Unencodable","value":"key must be a string"}}}}
+        {"id":6,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}}}}
         "#);
     }
 
