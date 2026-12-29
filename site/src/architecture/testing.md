@@ -1,0 +1,49 @@
+# Testing
+
+We test Rust with `cargo test` and TypeScript with [Vitest]. End-to-end (e2e) tests also use Vitest,
+but call Rust using Taba.
+
+```text
+await addTodo() --> transport  <-->  transport --> AddTodo's handler
+
+|----- TypeScript tests ----|        |--------- Rust tests --------|
+|--------------------------- e2e tests ----------------------------|
+```
+
+The transport gets a call to Rust and back. In `e2e/stdio`, Vitest starts a small Rust program and
+sends it calls over stdin, then reads the answers from stdout.
+
+```sh
+cargo xtask test # everything
+cargo test       # only Rust, doesn't need Node
+pnpm test        # TypeScript and e2e
+```
+
+## Where tests go
+
+| when testing                                                  | put it in               |
+| ------------------------------------------------------------- | ----------------------- |
+| how a Rust file works, private items included                 | the bottom of that file |
+| how a TypeScript file works                                   | a `.test.ts` next to it |
+| a crate through its public API, like an app would             | the crate's `tests/`    |
+| the error rustc gives for a mistake                           | `crates/taba/tests/ui`  |
+| both sides of a call, like an abort stopping its Rust handler | `e2e/stdio`             |
+
+## Compile errors
+
+[trybuild] tests the errors rustc gives when someone misuses Taba, like a handler whose future isn't
+`Send`. It compiles each `.rs` file in `crates/taba/tests/ui` and compares the error to the
+`.stderr` file next to it.
+
+The `.stderr` files are beta's errors, to catch changes before they reach stable. Other toolchains
+skip these tests unless you add `-- --ignored`.
+
+```sh
+cargo +beta test -p taba --all-features --test ui
+```
+
+When a new beta changes an error, set `TRYBUILD=overwrite` to update the `.stderr` files. Then check
+that each error still says what's wrong with the code.
+
+[trybuild]: https://docs.rs/trybuild
+[Vitest]: https://vitest.dev

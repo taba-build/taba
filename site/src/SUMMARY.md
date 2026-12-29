@@ -12,4 +12,5 @@
 
 ---
 
-[Architecture](architecture.md)
+- [Architecture](architecture.md)
+  - [Testing](architecture/testing.md)
