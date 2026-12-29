@@ -44,7 +44,8 @@ jobs:
       # setup tauri
       - uses: ./.github/actions/webkit
 
-      - run: cargo xtask ci
+      - run: cargo xtask fmt --check
+      - run: cargo xtask ci --prepared
       - run: cargo xtask site
 
       - name: check for stale generated files

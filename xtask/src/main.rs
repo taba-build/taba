@@ -29,6 +29,9 @@ enum Xtask {
     /// Run all tests.
     Test,
 
+    /// Test compile errors (needs beta Rust toolchain).
+    Ui,
+
     /// Write all generated files.
     Generate,
 
@@ -37,7 +40,7 @@ enum Xtask {
 
     /// Write all generated files and run all checks.
     Ci {
-        /// Skip formatting, which needs a nightly toolchain.
+        /// Skip checks that need another toolchain.
         #[arg(long)]
         prepared: bool,
     },
@@ -64,6 +67,7 @@ fn main() {
         Xtask::Fmt { check } => fmt(check),
         Xtask::Lint => lint(),
         Xtask::Test => test(),
+        Xtask::Ui => ui(),
         Xtask::Generate => generate(),
         Xtask::Site => site(),
         Xtask::Ci { prepared } => ci(prepared),
@@ -132,6 +136,15 @@ fn test() -> io::Result<()> {
     pnpm::run("test", &[])
 }
 
+/// Keeps rustc's errors helpful when someone misuses taba.
+///
+/// Uses beta for a 6 week heads up to adjust the test or improve the error.
+fn ui() -> io::Result<()> {
+    let mut ui = Command::new("cargo");
+    ui.args(["+beta", "test", "--package", "taba", "--all-features", "--locked", "--test", "ui"]);
+    run(ui)
+}
+
 fn generate() -> io::Result<()> {
     pnpm::install()?; // the generator formats with the repo's oxfmt
     let mut generate = Command::new("cargo");
@@ -149,7 +162,8 @@ fn site() -> io::Result<()> {
 
 fn ci(prepared: bool) -> io::Result<()> {
     if !prepared {
-        fmt(true)?;
+        fmt(true)?; // nightly toolchain
+        ui()?; // beta toolchain
     }
 
     generate()?;

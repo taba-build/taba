@@ -35,15 +35,19 @@ pnpm test        # TypeScript and e2e
 `Send`. It compiles each `.rs` file in `crates/taba/tests/ui` and compares the error to the
 `.stderr` file next to it.
 
-The `.stderr` files are beta's errors, to catch changes before they reach stable. Other toolchains
-skip these tests unless you add `-- --ignored`.
-
 ```sh
-cargo +beta test -p taba --all-features --test ui
+# check the errors
+cargo xtask ui
+
+# update the `.stderr` files
+TRYBUILD=overwrite cargo xtask ui
 ```
 
-When a new beta changes an error, set `TRYBUILD=overwrite` to update the `.stderr` files. Then check
-that each error still says what's wrong with the code.
+After an update, make sure each error still says what's wrong with the code.
+
+The `.stderr` files hold beta's errors, which gives us about six weeks to update or improve one
+before it reaches stable. The downside is that a new beta can break these tests on a pull request
+that didn't touch them. That's why the `beta` check isn't required to merge.
 
 [trybuild]: https://docs.rs/trybuild
 [Vitest]: https://vitest.dev
