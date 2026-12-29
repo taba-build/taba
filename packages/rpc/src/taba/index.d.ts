@@ -17,50 +17,43 @@ declare namespace taba.rpc.wire {
     id: number;
     reply: $.taba.rpc.wire.Reply;
   };
-  export namespace Header {
-    /**
-     * Everything about a request except its JSON.
-     *
-     * The request goes on the next line, so we never splice JSON by hand.
-     */
-    export type Input = {
-      id: number;
-      kind: $.taba.rpc.wire.Kind.Input;
-      procedure: string;
-    };
-  }
-  export namespace Kind {
-    /** How to answer a request. */
-    export type Input = "Call" | "AsyncIter";
+  export namespace Ask {
+    /** What TypeScript wants from Rust. */
+    export type Input<T> =
+      | {
+          kind: "Call";
+          value: T;
+        }
+      | {
+          kind: "AsyncIter";
+          value: T;
+        }
+      | {
+          kind: "Next";
+        }
+      | {
+          kind: "Cancel";
+        };
   }
   export namespace Message {
     /**
      * What TypeScript sends.
      *
-     * `T` is a [`Header`] until [`Messages::parse`] adds the request.
+     * `T` is a procedure's name until [`Messages::parse`] adds its request.
      */
-    export type Input<T> =
-      | {
-          kind: "Start";
-          value: T;
-        }
-      | {
-          kind: "Next";
-          value: number;
-        }
-      | {
-          kind: "Cancel";
-          value: number;
-        };
+    export type Input<T> = {
+      id: number;
+      ask: $.taba.rpc.wire.Ask.Input<T>;
+    };
   }
   /** A handler's result, or why there isn't one. */
   export type Outcome =
     | {
-        kind: "Value";
+        kind: "Ok";
         value: $.serde_json.value.Value;
       }
     | {
-        kind: "Error";
+        kind: "Err";
         value: $.serde_json.value.Value;
       }
     | {
@@ -95,7 +88,7 @@ declare namespace taba.rpc.wire {
         kind: "AsyncIter";
         value: $.taba.rpc.wire.Step;
       };
-  /** What an async iterator gets for each [`Message::Next`]. */
+  /** What an async iterator gets for each [`Ask::Next`]. */
   export type Step =
     | {
         kind: "Next";

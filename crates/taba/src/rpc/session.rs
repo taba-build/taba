@@ -15,7 +15,7 @@ use tokio::{
 use super::{
     Router,
     tasks::Tasks,
-    wire::{Answer, Header, Kind, Message, Messages, Outcome, Rejection, Reply, Start, Step},
+    wire::{Answer, Ask, Message, Messages, Outcome, Rejection, Reply, SafeInteger, Start, Step},
 };
 
 /// One page's requests, answered by a [`Router`].
@@ -43,11 +43,12 @@ impl Session {
 
     /// Applies each message, in the order sent.
     pub fn send(&mut self, Messages(messages): Messages) {
-        for message in messages {
-            match message {
-                Message::Start(start) => self.start(start),
-                Message::Next(id) => self.tasks.next(id),
-                Message::Cancel(id) => self.tasks.cancel(id),
+        for Message { id, ask } in messages {
+            match ask {
+                Ask::Call(start) => self.call(id, start),
+                Ask::AsyncIter(start) => self.async_iter(id, start),
+                Ask::Next => self.tasks.next(id),
+                Ask::Cancel => self.tasks.cancel(id),
             }
         }
     }
@@ -58,35 +59,36 @@ impl Session {
         async move { receiver.lock().await.recv().await }
     }
 
-    fn start(&mut self, Start { header, request }: Start) {
-        let Header { id, kind, procedure } = header;
+    fn call(&mut self, id: SafeInteger, Start { procedure, request }: Start) {
         let router = Arc::clone(&self.router);
         let sender = self.sender.clone();
-        match kind {
-            Kind::Call => self.tasks.spawn(id, async move {
-                let outcome = catch_panic(router.call(&procedure, request)).await;
-                // ignore the error, nobody is waiting if the session ended
-                let _ = sender.send(Answer { id, reply: Reply::Call(outcome) }).await;
-            }),
-            Kind::AsyncIter => self.tasks.spawn_async_iter(id, |mut nexts| async move {
-                // lazy so `catch_panic` covers the handler too
-                let mut outcomes =
-                    lazy(|_| router.async_iter(&procedure, request)).flatten_stream();
+        self.tasks.spawn(id, async move {
+            let outcome = catch_panic(router.call(&procedure, request)).await;
+            // ignore the error, nobody is waiting if the session ended
+            let _ = sender.send(Answer { id, reply: Reply::Call(outcome) }).await;
+        });
+    }
 
-                // answer each `Message::Next` until an outcome isn't a value
-                while let Some(()) = nexts.recv().await {
-                    let step = match catch_panic(outcomes.next()).await {
-                        Some(Outcome::Value(value)) => Step::Next(value),
-                        last => Step::End(last),
-                    };
-                    let is_last = matches!(step, Step::End(_));
-                    let _ = sender.send(Answer { id, reply: Reply::AsyncIter(step) }).await;
-                    if is_last {
-                        break;
-                    }
+    fn async_iter(&mut self, id: SafeInteger, Start { procedure, request }: Start) {
+        let router = Arc::clone(&self.router);
+        let sender = self.sender.clone();
+        self.tasks.spawn_async_iter(id, |mut nexts| async move {
+            // lazy so `catch_panic` covers the handler too
+            let mut outcomes = lazy(|_| router.async_iter(&procedure, request)).flatten_stream();
+
+            // answer each `Ask::Next` until an outcome isn't a value
+            while let Some(()) = nexts.recv().await {
+                let step = match catch_panic(outcomes.next()).await {
+                    Some(Outcome::Ok(value)) => Step::Next(value),
+                    last => Step::End(last),
+                };
+                let is_last = matches!(step, Step::End(_));
+                let _ = sender.send(Answer { id, reply: Reply::AsyncIter(step) }).await;
+                if is_last {
+                    break;
                 }
-            }),
-        }
+            }
+        });
     }
 }
 
@@ -176,9 +178,9 @@ mod tests {
         let buy = |_: Buy| ready(Ok(3));
         let builder = Router::builder([Procedures::new().declare::<Buy>()]);
         let mut backend = Backend::new(builder.handle(buy).build().unwrap());
-        let call = json!([{ "kind": "Start", "value": { "id": 42, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]);
+        let call = json!([{ "id": 42, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]);
         backend.send(call);
-        insta::assert_snapshot!(backend.poll(), @r#"{"id":42,"reply":{"kind":"Call","value":{"kind":"Value","value":3}}}"#);
+        insta::assert_snapshot!(backend.poll(), @r#"{"id":42,"reply":{"kind":"Call","value":{"kind":"Ok","value":3}}}"#);
     }
 
     #[test]
@@ -189,25 +191,25 @@ mod tests {
         let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let batches = [
             json!([
-                { "kind": "Start", "value": { "id": 0, "kind": "AsyncIter", "procedure": "taba::rpc::tests::Ore" } }, null,
-                { "kind": "Start", "value": { "id": 1, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
+                { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
+                { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
             ]),
             json!([
-                { "kind": "Next", "value": 0 },
-                { "kind": "Start", "value": { "id": 2, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
+                { "id": 0, "ask": { "kind": "Next" } },
+                { "id": 2, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
             ]),
             json!([]),
-            json!([{ "kind": "Next", "value": 0 }]),
-            json!([{ "kind": "Next", "value": 0 }]),
+            json!([{ "id": 0, "ask": { "kind": "Next" } }]),
+            json!([{ "id": 0, "ask": { "kind": "Next" } }]),
         ];
         let answers = batches.map(|batch| {
             backend.send(batch);
             backend.poll()
         });
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
         {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":3}}}
-        {"id":2,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
+        {"id":2,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
         {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":6}}}
         {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":null}}}
         "#);
@@ -220,10 +222,10 @@ mod tests {
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
         let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let batch = json!([
-            { "kind": "Start", "value": { "id": 0, "kind": "AsyncIter", "procedure": "taba::rpc::tests::Ore" } }, null,
-            { "kind": "Next", "value": 0 },
-            { "kind": "Next", "value": 0 },
-            { "kind": "Start", "value": { "id": 1, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
+            { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
+            { "id": 0, "ask": { "kind": "Next" } },
+            { "id": 0, "ask": { "kind": "Next" } },
+            { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
         ]);
         backend.send(batch);
         let answers = [backend.poll(), backend.poll()];
@@ -241,17 +243,17 @@ mod tests {
         let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let batches = [
             json!([
-                { "kind": "Start", "value": { "id": 0, "kind": "AsyncIter", "procedure": "taba::rpc::tests::Ore" } }, null,
-                { "kind": "Start", "value": { "id": 1, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
+                { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
+                { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
             ]),
-            json!([{ "kind": "Next", "value": 0 }]),
+            json!([{ "id": 0, "ask": { "kind": "Next" } }]),
         ];
         let answers = batches.map(|batch| {
             backend.send(batch);
             backend.poll()
         });
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
         {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}}}}
         "#);
     }
@@ -263,13 +265,13 @@ mod tests {
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
         let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let batch = json!([
-            { "kind": "Start", "value": { "id": 0, "kind": "AsyncIter", "procedure": "taba::rpc::tests::Ore" } }, null,
-            { "kind": "Start", "value": { "id": 1, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
-            { "kind": "Cancel", "value": 0 },
-            { "kind": "Next", "value": 0 },
+            { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
+            { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
+            { "id": 0, "ask": { "kind": "Cancel" } },
+            { "id": 0, "ask": { "kind": "Next" } },
         ]);
         backend.send(batch);
-        insta::assert_snapshot!(backend.poll(), @r#"{"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}"#);
+        insta::assert_snapshot!(backend.poll(), @r#"{"id":1,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}"#);
     }
 
     #[test]
@@ -283,10 +285,10 @@ mod tests {
         let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let batches = [
             json!([
-                { "kind": "Start", "value": { "id": 0, "kind": "AsyncIter", "procedure": "taba::rpc::tests::Ore" } }, null,
-                { "kind": "Next", "value": 0 },
+                { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
+                { "id": 0, "ask": { "kind": "Next" } },
             ]),
-            json!([{ "kind": "Start", "value": { "id": 1, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]),
+            json!([{ "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]),
         ];
         let answers = batches.map(|batch| {
             backend.send(batch);
@@ -294,7 +296,7 @@ mod tests {
         });
         insta::assert_snapshot!(answers.join("\n"), @r#"
         {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}}}}
-        {"id":1,"reply":{"kind":"Call","value":{"kind":"Value","value":10}}}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
         "#);
     }
 
@@ -303,7 +305,7 @@ mod tests {
         let buy = |_: Buy| pending::<Result<u32, BuyError>>();
         let builder = Router::builder([Procedures::new().declare::<Buy>()]);
         let mut backend = Backend::new(builder.handle(buy).build().unwrap());
-        let call = json!([{ "kind": "Start", "value": { "id": 0, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]);
+        let call = json!([{ "id": 0, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]);
         backend.send(call);
         insta::assert_snapshot!(backend.poll(), @"no answer is coming");
 

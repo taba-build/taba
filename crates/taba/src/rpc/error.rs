@@ -1,8 +1,6 @@
 use alloc::string::String;
 use core::{fmt, str::Utf8Error};
 
-use super::wire::Header;
-
 /// Failed to read a send.
 #[derive(Debug)]
 pub struct Error(Problem);
@@ -24,8 +22,8 @@ impl Error {
         Self(Problem::Malformed(error))
     }
 
-    pub(crate) fn no_request(header: &Header) -> Self {
-        Self(Problem::NoRequest(header.procedure.clone()))
+    pub(crate) fn no_request(procedure: String) -> Self {
+        Self(Problem::NoRequest(procedure))
     }
 }
 

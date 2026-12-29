@@ -137,8 +137,8 @@ export function err<E>(error: E): { ok: false; error: E } {
 
 function outcome(reply: Result<unknown, unknown>): Outcome {
   return reply.ok
-    ? { kind: "Value", value: json(reply.value) }
-    : { kind: "Error", value: json(reply.error) };
+    ? { kind: "Ok", value: json(reply.value) }
+    : { kind: "Err", value: json(reply.error) };
 }
 
 /** `value` through JSON, as the wire carries it. */

@@ -232,8 +232,8 @@ mod sealed {
 /// A handler's result as its outcome, rejected when serde can't encode it.
 fn outcome<T: Serialize, E: Serialize>(result: Result<T, E>) -> Outcome {
     let encoded = match result {
-        Ok(output) => to_raw_value(&output).map(Outcome::Value),
-        Err(error) => to_raw_value(&error).map(Outcome::Error),
+        Ok(output) => to_raw_value(&output).map(Outcome::Ok),
+        Err(error) => to_raw_value(&error).map(Outcome::Err),
     };
     encoded.unwrap_or_else(Outcome::unencodable)
 }
@@ -323,11 +323,11 @@ mod tests {
             serde_json::to_string(&reply).unwrap()
         });
         insta::assert_snapshot!(replies.join("\n"), @r#"
-        {"kind":"Value","value":3}
-        {"kind":"Error","value":{"CantAfford":{"missing":30}}}
+        {"kind":"Ok","value":3}
+        {"kind":"Err","value":{"CantAfford":{"missing":30}}}
         {"kind":"Reject","value":{"kind":"Invalid","value":"missing field `generator` at line 1 column 20"}}
         {"kind":"Reject","value":{"kind":"Invalid","value":"EOF while parsing an object at line 1 column 1"}}
-        {"kind":"Value","value":9}
+        {"kind":"Ok","value":9}
         {"kind":"Reject","value":{"kind":"Unknown","value":"no handler for `taba::rpc::tests::Hire`"}}
         {"kind":"Reject","value":{"kind":"Unknown","value":"`taba::rpc::tests::Ore` is an async iterator"}}
         "#);
@@ -344,7 +344,7 @@ mod tests {
             serde_json::to_string(&outcomes).unwrap()
         });
         insta::assert_snapshot!(outcomes.join("\n"), @r#"
-        [{"kind":"Value","value":3},{"kind":"Value","value":6}]
+        [{"kind":"Ok","value":3},{"kind":"Ok","value":6}]
         [{"kind":"Reject","value":{"kind":"Invalid","value":"invalid type: integer `7`, expected unit struct Ore at line 1 column 1"}}]
         [{"kind":"Reject","value":{"kind":"Unknown","value":"`taba::rpc::tests::Buy` is a call"}}]
         "#);

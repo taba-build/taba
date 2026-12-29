@@ -17,5 +17,5 @@ pub use self::{
 
 #[doc(hidden)]
 pub mod __private {
-    pub use super::wire::{Header, Message, Outcome, Rejection, SafeInteger};
+    pub use super::wire::{Message, Outcome, Rejection, SafeInteger};
 }

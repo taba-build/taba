@@ -77,9 +77,9 @@ function until<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promis
 
 function result<T, E>({ kind, value }: Outcome): Result<T, E> {
   switch (kind) {
-    case "Value":
+    case "Ok":
       return { ok: true, value } as Result<T, E>;
-    case "Error":
+    case "Err":
       return { ok: false, error: value } as Result<T, E>;
     case "Reject": {
       throw Object.assign(new Error(value.value), {

@@ -3,11 +3,10 @@ import type { Session } from "./session.js";
 import type { taba } from "#taba/index.js";
 
 type Outcome = taba.rpc.wire.Outcome;
-type Header = taba.rpc.wire.Header.Input;
 type Message<T> = taba.rpc.wire.Message.Input<T>;
 type Step = taba.rpc.wire.Step;
 
-type Start = { header: Header; json: string };
+type Start = { procedure: string; json: string };
 
 type Waiter<T> = {
   resolve: (outcome: T) => void;
@@ -88,11 +87,11 @@ export function overTransport(transport: Transport): Session {
       const id = nextId++;
       const cancel = () => {
         take(calls, id)?.reject(signal?.reason);
-        queue({ kind: "Cancel", value: id });
+        queue({ id, ask: { kind: "Cancel" } });
       };
 
       signal?.addEventListener("abort", cancel);
-      queue({ kind: "Start", value: { header: { id, kind: "Call", procedure: name }, json } });
+      queue({ id, ask: { kind: "Call", value: { procedure: name, json } } });
       return wait(calls, id).finally(() => {
         signal?.removeEventListener("abort", cancel);
       });
@@ -102,20 +101,20 @@ export function overTransport(transport: Transport): Session {
       const id = nextId++;
       const cancel = () => {
         take(iterators, id)?.reject(signal.reason);
-        queue({ kind: "Cancel", value: id });
+        queue({ id, ask: { kind: "Cancel" } });
       };
 
       signal.addEventListener("abort", cancel);
-      queue({ kind: "Start", value: { header: { id, kind: "AsyncIter", procedure: name }, json } });
+      queue({ id, ask: { kind: "AsyncIter", value: { procedure: name, json } } });
 
       let running = true;
       try {
         while (running) {
-          queue({ kind: "Next", value: id });
+          queue({ id, ask: { kind: "Next" } });
           const step = await wait(iterators, id);
           switch (step.kind) {
             case "Next":
-              yield { kind: "Value", value: step.value };
+              yield { kind: "Ok", value: step.value };
               break;
             case "End":
               running = false;
@@ -135,12 +134,18 @@ function encode(messages: Message<Start>[]): Uint8Array<ArrayBuffer> {
   return encoder.encode(messages.flatMap(lines).join("\n"));
 }
 
-function lines(message: Message<Start>): string[] {
-  if (message.kind !== "Start") return [JSON.stringify(message)];
-
-  const { header, json } = message.value;
-  const line: Message<Header> = { kind: "Start", value: header };
-  return [JSON.stringify(line), json];
+function lines({ id, ask }: Message<Start>): string[] {
+  switch (ask.kind) {
+    case "Call":
+    case "AsyncIter": {
+      const { procedure, json } = ask.value;
+      const line: Message<string> = { id, ask: { kind: ask.kind, value: procedure } };
+      return [JSON.stringify(line), json];
+    }
+    case "Next":
+    case "Cancel":
+      return [JSON.stringify({ id, ask })];
+  }
 }
 
 function take<T>(waiters: Waiters<T>, id: number): Waiter<T> | undefined {

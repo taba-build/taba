@@ -3,8 +3,8 @@
 //! TypeScript does all the asking. It sends [`Message`]s and polls for the [`Answer`]s. Rust never
 //! sends anything on its own, which keeps transports simple.
 //!
-//! Async iterators work the same way. We don't touch a handler's stream until a [`Message::Next`]
-//! comes in. A slow reader can take its time instead of getting flooded.
+//! Async iterators work the same way. We don't touch a handler's stream until an [`Ask::Next`] comes
+//! in. A slow reader can take its time instead of getting flooded.
 
 use alloc::{
     borrow::ToOwned,
@@ -58,43 +58,34 @@ impl Input for SafeInteger {
 
 /// What TypeScript sends.
 ///
-/// `T` is a [`Header`] until [`Messages::parse`] adds the request.
+/// `T` is a procedure's name until [`Messages::parse`] adds its request.
+#[derive(Debug, Deserialize, Input)]
+pub struct Message<T> {
+    pub(crate) id: SafeInteger,
+    pub(crate) ask: Ask<T>,
+}
+
+/// What TypeScript wants from Rust.
 #[derive(Debug, Deserialize, Input)]
 #[serde(tag = "kind", content = "value")]
-pub enum Message<T> {
-    /// Starts a call or async iterator.
-    Start(T),
+pub(crate) enum Ask<T> {
+    /// Starts a call.
+    Call(T),
+
+    /// Starts an async iterator.
+    AsyncIter(T),
 
     /// Asks an async iterator for its next value.
-    Next(SafeInteger),
+    Next,
 
     /// Stops a call or async iterator.
-    Cancel(SafeInteger),
+    Cancel,
 }
 
-/// Everything about a request except its JSON.
-///
-/// The request goes on the next line, so we never splice JSON by hand.
-#[derive(Debug, Deserialize, Input)]
-pub struct Header {
-    pub(crate) id: SafeInteger,
-    pub(crate) kind: Kind,
-    pub(crate) procedure: String,
-}
-
-/// How to answer a request.
-#[derive(Debug, Deserialize, Input)]
-pub(crate) enum Kind {
-    /// With a [`Reply::Call`].
-    Call,
-
-    /// With a [`Reply::AsyncIter`] for each [`Message::Next`], until a [`Step::End`].
-    AsyncIter,
-}
-
+/// A procedure to start.
 #[derive(Debug)]
 pub(crate) struct Start {
-    pub(crate) header: Header,
+    pub(crate) procedure: String,
     pub(crate) request: Request,
 }
 
@@ -114,12 +105,13 @@ impl Request {
 
 /// The messages in one send, in order.
 ///
-/// Each is a line of JSON, with a request on the line after its [`Header`].
+/// Each message is a line of JSON. After a `Call` or `AsyncIter`, the next line is the procedure's
+/// request, which TypeScript already wrote as JSON.
 ///
 /// ```json
-/// {"kind":"Start","value":{"id":7,"kind":"Call","procedure":"todos::Add"}}
+/// {"id":7,"ask":{"kind":"Call","value":"todos::Add"}}
 /// {"title":"buy milk"}
-/// {"kind":"Next","value":3}
+/// {"id":3,"ask":{"kind":"Next"}}
 /// ```
 #[derive(Debug)]
 pub struct Messages(pub(crate) Vec<Message<Start>>);
@@ -134,14 +126,18 @@ impl Messages {
         let mut lines = str::from_utf8(body).map_err(Error::utf8)?.lines();
         let mut messages = Vec::new();
         while let Some(line) = lines.next() {
-            messages.push(match serde_json::from_str(line).map_err(Error::malformed)? {
-                Message::Start(header) => {
-                    let request = lines.next().ok_or_else(|| Error::no_request(&header))?;
-                    Message::Start(Start { header, request: Request::new(request) })
-                }
-                Message::Next(id) => Message::Next(id),
-                Message::Cancel(id) => Message::Cancel(id),
-            });
+            let Message { id, ask } = serde_json::from_str(line).map_err(Error::malformed)?;
+            let mut start = |procedure| match lines.next() {
+                Some(json) => Ok(Start { procedure, request: Request::new(json) }),
+                None => Err(Error::no_request(procedure)),
+            };
+            let ask = match ask {
+                Ask::Call(procedure) => Ask::Call(start(procedure)?),
+                Ask::AsyncIter(procedure) => Ask::AsyncIter(start(procedure)?),
+                Ask::Next => Ask::Next,
+                Ask::Cancel => Ask::Cancel,
+            };
+            messages.push(Message { id, ask });
         }
 
         Ok(Self(messages))
@@ -162,11 +158,11 @@ pub(crate) enum Reply {
     /// How a call went.
     Call(Outcome),
 
-    /// How a [`Message::Next`] went.
+    /// How an [`Ask::Next`] went.
     AsyncIter(Step),
 }
 
-/// What an async iterator gets for each [`Message::Next`].
+/// What an async iterator gets for each [`Ask::Next`].
 #[derive(Debug, Serialize, Output)]
 #[serde(tag = "kind", content = "value")]
 pub(crate) enum Step {
@@ -181,11 +177,11 @@ pub(crate) enum Step {
 #[derive(Debug, Serialize, Output)]
 #[serde(tag = "kind", content = "value")]
 pub enum Outcome {
-    /// The handler's `Ok`.
-    Value(Box<RawValue>),
+    /// The handler's value.
+    Ok(Box<RawValue>),
 
-    /// The handler's `Err`.
-    Error(Box<RawValue>),
+    /// The handler's error.
+    Err(Box<RawValue>),
 
     /// Why there's no result, to be thrown in TypeScript.
     Reject(Rejection),
@@ -250,54 +246,54 @@ mod tests {
     #[test]
     fn every_message_kind() {
         let lines = [
-            r#"{"kind":"Start","value":{"id":7,"kind":"Call","procedure":"buy"}}"#,
+            r#"{"id":7,"ask":{"kind":"Call","value":"buy"}}"#,
             r#"{"generator":"drill"}"#,
-            r#"{"kind":"Start","value":{"id":8,"kind":"AsyncIter","procedure":"resources"}}"#,
+            r#"{"id":8,"ask":{"kind":"AsyncIter","value":"resources"}}"#,
             r#"{"resource":"ore"}"#,
-            r#"{"kind":"Next","value":8}"#,
-            r#"{"kind":"Cancel","value":8}"#,
+            r#"{"id":8,"ask":{"kind":"Next"}}"#,
+            r#"{"id":8,"ask":{"kind":"Cancel"}}"#,
         ];
         let Messages(messages) = Messages::parse(lines.join("\n").as_bytes()).unwrap();
         insta::assert_debug_snapshot!(messages, @r#"
         [
-            Start(
-                Start {
-                    header: Header {
-                        id: SafeInteger(
-                            7,
-                        ),
-                        kind: Call,
+            Message {
+                id: SafeInteger(
+                    7,
+                ),
+                ask: Call(
+                    Start {
                         procedure: "buy",
-                    },
-                    request: Request(
-                        "{\"generator\":\"drill\"}",
-                    ),
-                },
-            ),
-            Start(
-                Start {
-                    header: Header {
-                        id: SafeInteger(
-                            8,
+                        request: Request(
+                            "{\"generator\":\"drill\"}",
                         ),
-                        kind: AsyncIter,
-                        procedure: "resources",
                     },
-                    request: Request(
-                        "{\"resource\":\"ore\"}",
-                    ),
-                },
-            ),
-            Next(
-                SafeInteger(
+                ),
+            },
+            Message {
+                id: SafeInteger(
                     8,
                 ),
-            ),
-            Cancel(
-                SafeInteger(
+                ask: AsyncIter(
+                    Start {
+                        procedure: "resources",
+                        request: Request(
+                            "{\"resource\":\"ore\"}",
+                        ),
+                    },
+                ),
+            },
+            Message {
+                id: SafeInteger(
                     8,
                 ),
-            ),
+                ask: Next,
+            },
+            Message {
+                id: SafeInteger(
+                    8,
+                ),
+                ask: Cancel,
+            },
         ]
         "#);
     }
@@ -308,8 +304,8 @@ mod tests {
         let answer =
             |id, reply| serde_json::to_string(&Answer { id: SafeInteger(id), reply }).unwrap();
         let answers = [
-            answer(0, Reply::Call(Outcome::Value(json("4")))),
-            answer(1, Reply::Call(Outcome::Error(json(r#""not enough ore""#)))),
+            answer(0, Reply::Call(Outcome::Ok(json("4")))),
+            answer(1, Reply::Call(Outcome::Err(json(r#""not enough ore""#)))),
             answer(2, Reply::AsyncIter(Step::Next(json("7")))),
             answer(2, Reply::AsyncIter(Step::End(None))),
             answer(
@@ -329,8 +325,8 @@ mod tests {
             ),
         ];
         insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"id":0,"reply":{"kind":"Call","value":{"kind":"Value","value":4}}}
-        {"id":1,"reply":{"kind":"Call","value":{"kind":"Error","value":"not enough ore"}}}
+        {"id":0,"reply":{"kind":"Call","value":{"kind":"Ok","value":4}}}
+        {"id":1,"reply":{"kind":"Call","value":{"kind":"Err","value":"not enough ore"}}}
         {"id":2,"reply":{"kind":"AsyncIter","value":{"kind":"Next","value":7}}}
         {"id":2,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":null}}}
         {"id":3,"reply":{"kind":"Call","value":{"kind":"Reject","value":{"kind":"Unknown","value":"no handler for `sell`"}}}}
@@ -342,11 +338,11 @@ mod tests {
 
     #[test]
     fn every_malformed_body() {
-        let header = r#"{"kind":"Start","value":{"id":7,"kind":"Call","procedure":"buy"}}"#;
-        let bodies = [r#"{"batch":[]}"#.into(), header.to_string()];
+        let call = r#"{"id":7,"ask":{"kind":"Call","value":"buy"}}"#;
+        let bodies = [r#"{"batch":[]}"#.into(), call.to_string()];
         let errors = bodies.map(|body| Messages::parse(body.as_bytes()).unwrap_err().to_string());
         insta::assert_snapshot!(errors.join("\n"), @"
-        can't read what was sent: missing field `kind` at line 1 column 12
+        can't read what was sent: missing field `id` at line 1 column 12
         can't read what was sent: no request for `buy`
         ");
     }

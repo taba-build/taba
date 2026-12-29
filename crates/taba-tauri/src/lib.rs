@@ -321,7 +321,7 @@ mod tests {
         let mock = Mock::new(mock_builder().taba(router()));
         let main = mock.webview("main");
         let id = main.connect();
-        let next = br#"{"kind":"Next","value":0}"#;
+        let next = br#"{"id":0,"ask":{"kind":"Next"}}"#;
         insta::assert_snapshot!(main.send(&id, InvokeBody::Json(next.as_slice().into())), @"null");
     }
 
