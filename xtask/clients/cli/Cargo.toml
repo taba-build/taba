@@ -6,3 +6,6 @@ edition.workspace = true
 
 [build-dependencies]
 taba-build = { workspace = true, features = ["typescript"] }
+
+[lints]
+workspace = true

@@ -1,3 +1,5 @@
+//! TypeScript types for `packages/rpc`.
+
 use taba::{
     // WARNING: `__private` isn't public API, don't use it outside this repo
     __private::rpc::Message,

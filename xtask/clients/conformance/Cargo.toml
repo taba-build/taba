@@ -6,3 +6,6 @@ edition.workspace = true
 
 [build-dependencies]
 generate = { path = "../../generate" }
+
+[lints]
+workspace = true
