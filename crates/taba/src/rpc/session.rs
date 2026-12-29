@@ -112,12 +112,16 @@ mod tests {
         string::{String, ToString},
         vec::Vec,
     };
-    use core::{future::ready, time::Duration};
+    use core::{
+        future::{pending, ready},
+        time::Duration,
+    };
 
     use futures_util::stream::{self, Empty};
     use serde_json::{Value, json};
     use tokio::{
         runtime::{Builder, Runtime},
+        task::yield_now,
         time::timeout,
     };
 
@@ -126,7 +130,7 @@ mod tests {
         Never, Procedures,
         rpc::{
             Messages, Router,
-            tests::{Buy, Ore},
+            tests::{Buy, BuyError, Ore},
         },
     };
 
@@ -250,16 +254,16 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_stops_its_async_iter() {
+    fn a_cancel_stops_only_its_async_iter() {
         let ore = |_: Ore| stream::iter([Ok(3), Ok(6)]);
         let buy = |_: Buy| ready(Ok(10));
         let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
         let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
         let batch = json!([
             { "kind": "Start", "value": { "id": 0, "kind": "AsyncIter", "procedure": "taba::rpc::tests::Ore" } }, null,
+            { "kind": "Start", "value": { "id": 1, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
             { "kind": "Cancel", "value": 0 },
             { "kind": "Next", "value": 0 },
-            { "kind": "Start", "value": { "id": 1, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
         ]);
         backend.send(batch);
         insta::assert_snapshot!(backend.poll(), @r#"{"kind":"Call","value":[1,{"kind":"Value","value":10}]}"#);
@@ -289,6 +293,21 @@ mod tests {
         {"kind":"Next","value":[0,{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}]}
         {"kind":"Call","value":[1,{"kind":"Value","value":10}]}
         "#);
+    }
+
+    #[test]
+    fn a_running_call_ends_with_its_session() {
+        let buy = |_: Buy| pending::<Result<u32, BuyError>>();
+        let builder = Router::builder([Procedures::new().declare::<Buy>()]);
+        let mut backend = Backend::new(builder.handle(buy).build().unwrap());
+        let call = json!([{ "kind": "Start", "value": { "id": 0, "kind": "Call", "procedure": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]);
+        backend.send(call);
+        insta::assert_snapshot!(backend.poll(), @"no answer is coming");
+
+        let Backend { runtime, session } = backend;
+        drop(session);
+        runtime.block_on(yield_now());
+        assert_eq!(runtime.metrics().num_alive_tasks(), 0);
     }
 
     #[test]
