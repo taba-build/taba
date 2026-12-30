@@ -82,6 +82,24 @@ impl Procedure for Exit {
     type Error = Never;
 }
 
+/// Panics with the message it's given.
+#[derive(Debug, Deserialize, Input)]
+pub struct Panic(pub String);
+
+impl Procedure for Panic {
+    type Output = ();
+    type Error = Never;
+}
+
+/// Panics with the message it's given, before giving any value.
+#[derive(Debug, Deserialize, Input)]
+pub struct PanicIter(pub String);
+
+impl Procedure for PanicIter {
+    type Output = AsyncIter<()>;
+    type Error = Never;
+}
+
 /// Every procedure, for the router and the TypeScript client.
 pub fn procedures() -> Procedures {
     Procedures::new()
@@ -93,4 +111,6 @@ pub fn procedures() -> Procedures {
         .declare::<WaitForStart>()
         .declare::<WaitForDrop>()
         .declare::<Exit>()
+        .declare::<Panic>()
+        .declare::<PanicIter>()
 }

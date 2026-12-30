@@ -141,11 +141,11 @@ mod tests {
         vec::Vec,
     };
     use core::{
-        future::{Ready, pending, ready},
+        future::{pending, ready},
         time::Duration,
     };
 
-    use futures_util::stream::{self, Empty};
+    use futures_util::stream;
     use serde_json::{Value, json};
     use tokio::{
         runtime::{Builder, Runtime},
@@ -155,7 +155,7 @@ mod tests {
 
     use super::Session;
     use crate::{
-        Never, Procedures,
+        Procedures,
         rpc::{
             Messages, Router,
             tests::{Buy, BuyError, Ore},
@@ -196,16 +196,6 @@ mod tests {
                 Err(_) => "no answer is coming".to_string(),
             }
         }
-    }
-
-    #[test]
-    fn a_call_answers_under_its_id() {
-        let buy = |_: Buy| ready(Ok(3));
-        let builder = Router::builder([Procedures::new().declare::<Buy>()]);
-        let mut backend = Backend::new(builder.handle(buy).build().unwrap());
-        let call = json!([{ "id": 42, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]);
-        backend.send(call);
-        insta::assert_snapshot!(backend.poll(), @r#"{"id":42,"reply":{"kind":"Call","value":{"kind":"Ok","value":3}}}"#);
     }
 
     #[test]
@@ -262,45 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn an_async_iter_starts_at_its_first_next() {
-        let ore = |_: Ore| -> Empty<Result<u32, Never>> { panic!("the mine flooded") };
-        let buy = |_: Buy| ready(Ok(10));
-        let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
-        let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
-        let batches = [
-            json!([
-                { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
-                { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
-            ]),
-            json!([{ "id": 0, "ask": { "kind": "Next" } }]),
-        ];
-        let answers = batches.map(|batch| {
-            backend.send(batch);
-            backend.poll()
-        });
-        insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"id":1,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
-        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded"}}}}}
-        "#);
-    }
-
-    #[test]
-    fn a_cancel_stops_only_its_async_iter() {
-        let ore = |_: Ore| stream::iter([Ok(3), Ok(6)]);
-        let buy = |_: Buy| ready(Ok(10));
-        let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
-        let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
-        let batch = json!([
-            { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
-            { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
-            { "id": 0, "ask": { "kind": "Cancel" } },
-            { "id": 0, "ask": { "kind": "Next" } },
-        ]);
-        backend.send(batch);
-        insta::assert_snapshot!(backend.poll(), @r#"{"id":1,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}"#);
-    }
-
-    #[test]
     fn a_cancel_drops_a_finished_answer() {
         let buy = |_: Buy| ready(Ok(10));
         let builder = Router::builder([Procedures::new().declare::<Buy>()]);
@@ -319,32 +270,6 @@ mod tests {
         insta::assert_snapshot!(answers.join("\n"), @r#"
         {"id":0,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
         no answer is coming
-        "#);
-    }
-
-    #[test]
-    fn a_panic_rejects_its_request() {
-        let depth = 3;
-        let ore = move |_: Ore| -> Empty<Result<u32, Never>> {
-            panic!("the mine flooded at depth {depth}")
-        };
-        let buy = |_: Buy| -> Ready<Result<u32, BuyError>> { panic!("the drill broke") };
-        let builder = Router::builder([Procedures::new().declare::<Ore>().declare::<Buy>()]);
-        let mut backend = Backend::new(builder.handle(ore).handle(buy).build().unwrap());
-        let batches = [
-            json!([
-                { "id": 0, "ask": { "kind": "AsyncIter", "value": "taba::rpc::tests::Ore" } }, null,
-                { "id": 0, "ask": { "kind": "Next" } },
-            ]),
-            json!([{ "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" }]),
-        ];
-        let answers = batches.map(|batch| {
-            backend.send(batch);
-            backend.poll()
-        });
-        insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"id":0,"reply":{"kind":"AsyncIter","value":{"kind":"End","value":{"kind":"Reject","value":{"kind":"Panic","value":"the mine flooded at depth 3"}}}}}
-        {"id":1,"reply":{"kind":"Call","value":{"kind":"Reject","value":{"kind":"Panic","value":"the drill broke"}}}}
         "#);
     }
 

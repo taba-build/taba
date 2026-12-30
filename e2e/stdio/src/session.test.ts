@@ -12,6 +12,8 @@ import {
   fail,
   hang,
   hangIter,
+  panic,
+  panicIter,
   waitForStart,
 } from "./bindings/stdio/index.js";
 
@@ -54,12 +56,28 @@ describe("a call", () => {
 
     controller.abort("not needed");
     await expect(hanging).rejects.toBe("not needed");
-    await waitForDrop();
+    await expect(waitForDrop()).resolves.toMatchObject({ ok: true });
+  });
+
+  test("keeps running when another is aborted", async () => {
+    const controller = new AbortController();
+    const other = waitForDrop();
+    const aborted = hang(controller);
+    await waitForStart();
+
+    controller.abort("not needed");
+    await expect(aborted).rejects.toBe("not needed");
+    await expect(other).resolves.toMatchObject({ ok: true });
   });
 
   test("rejects when already aborted", async () => {
     const signal = AbortSignal.abort("not needed");
     await expect(echo(42, { signal })).rejects.toBe("not needed");
+  });
+
+  test("rejects when its handler panics", async () => {
+    const rejection = { name: "Rejection", kind: "Panic", message: "oh no" };
+    await expect(panic("oh no")).rejects.toMatchObject(rejection);
   });
 
   test("rejects when Rust goes away", async () => {
@@ -82,9 +100,14 @@ describe("a for await loop", () => {
     ]);
   });
 
+  test("rejects when its handler panics", async () => {
+    const rejection = { name: "Rejection", kind: "Panic", message: "oh no" };
+    await expect(panicIter("oh no", new AbortController()).next()).rejects.toMatchObject(rejection);
+  });
+
   test("drops its stream on break", async () => {
     for await (const _ of hangIter(new AbortController())) break;
-    await waitForDrop();
+    await expect(waitForDrop()).resolves.toMatchObject({ ok: true });
   });
 
   test("drops its stream when aborted while waiting", async () => {
@@ -95,6 +118,6 @@ describe("a for await loop", () => {
 
     controller.abort("not needed");
     await expect(hanging).rejects.toBe("not needed");
-    await waitForDrop();
+    await expect(waitForDrop()).resolves.toMatchObject({ ok: true });
   });
 });

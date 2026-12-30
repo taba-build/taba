@@ -3,7 +3,11 @@
 use std::{future::pending, process, sync::Arc};
 
 use futures_util::{Stream, StreamExt, stream};
-use stdio::{Echo, EchoIter, Exit, Fail, Hang, HangIter, WaitForDrop, WaitForStart, procedures};
+use serde_json::Value;
+use stdio::{
+    Echo, EchoIter, Exit, Fail, Hang, HangIter, Panic, PanicIter, WaitForDrop, WaitForStart,
+    procedures,
+};
 use taba::{
     Never,
     rpc::{Messages, Router, Session, State},
@@ -31,6 +35,18 @@ async fn never<T>(_guard: NotifyOnDrop) -> T {
     pending().await
 }
 
+async fn echo(Echo(value): Echo) -> Result<Value, Never> {
+    Ok(value)
+}
+
+async fn fail(Fail(error): Fail) -> Result<Value, Value> {
+    Err(error)
+}
+
+fn echo_iter(EchoIter { values, error }: EchoIter) -> impl Stream<Item = Result<Value, Value>> {
+    stream::iter(values).map(Ok).chain(stream::iter([Err(error)]))
+}
+
 async fn hang(State(signals): State<Arc<Signals>>, _: Hang) -> Result<(), Never> {
     signals.started.notify_one();
     never(NotifyOnDrop(signals)).await
@@ -53,19 +69,31 @@ async fn wait_for_drop(State(signals): State<Arc<Signals>>, _: WaitForDrop) -> R
     Ok(())
 }
 
+async fn exit(_: Exit) -> Result<(), Never> {
+    process::exit(0)
+}
+
+async fn panic(Panic(message): Panic) -> Result<(), Never> {
+    panic!("{message}")
+}
+
+fn panic_iter(PanicIter(message): PanicIter) -> stream::Empty<Result<(), Never>> {
+    panic!("{message}")
+}
+
 fn router() -> Router {
     Router::builder([procedures()])
         .with_state(Arc::<Signals>::default())
-        .handle(async |Echo(value): Echo| Ok(value))
-        .handle(async |Fail(error): Fail| Err(error))
-        .handle(|EchoIter { values, error }: EchoIter| {
-            stream::iter(values).map(Ok).chain(stream::iter([Err(error)]))
-        })
+        .handle(echo)
+        .handle(fail)
+        .handle(echo_iter)
         .handle(hang)
         .handle(hang_iter)
         .handle(wait_for_start)
         .handle(wait_for_drop)
-        .handle(async |_: Exit| process::exit(0))
+        .handle(exit)
+        .handle(panic)
+        .handle(panic_iter)
         .build()
         .unwrap()
 }
