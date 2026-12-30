@@ -86,7 +86,7 @@ export function overTransport(transport: Transport): Session {
     call(name, json, { signal } = {}) {
       const id = nextId++;
       const cancel = () => {
-        take(calls, id)?.reject(signal?.reason);
+        calls.delete(id);
         queue({ id, ask: { kind: "Cancel" } });
       };
 
@@ -100,7 +100,7 @@ export function overTransport(transport: Transport): Session {
     async *asyncIterator(name, json, { signal }) {
       const id = nextId++;
       const cancel = () => {
-        take(iterators, id)?.reject(signal.reason);
+        iterators.delete(id);
         queue({ id, ask: { kind: "Cancel" } });
       };
 

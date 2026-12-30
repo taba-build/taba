@@ -57,6 +57,11 @@ describe("a call", () => {
     await waitForDrop();
   });
 
+  test("rejects when already aborted", async () => {
+    const signal = AbortSignal.abort("not needed");
+    await expect(echo(42, { signal })).rejects.toBe("not needed");
+  });
+
   test("rejects when Rust goes away", async () => {
     await expect(exit()).rejects.toThrow();
   });
