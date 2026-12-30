@@ -60,7 +60,7 @@
     "node": ">=24"
   },
   "taba": {
-    "manifest": "../../xtask/clients/rpc/Cargo.toml",
+    "manifest": "../../xtask/bindings/rpc/Cargo.toml",
     "bindings": "src/taba",
     "prune": true,
     "format": {

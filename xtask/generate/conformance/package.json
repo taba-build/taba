@@ -8,8 +8,8 @@
     "@taba-build/rpc": "workspace:*"
   },
   "taba": {
-    "manifest": "../../clients/conformance/Cargo.toml",
-    "bindings": "client",
+    "manifest": "../../bindings/conformance/Cargo.toml",
+    "bindings": "bindings",
     "prune": true,
     "format": {
       "stdin": [

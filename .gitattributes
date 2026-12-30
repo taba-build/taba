@@ -4,5 +4,5 @@
 packages/cli/src/taba/** linguist-generated
 packages/rpc/src/taba/** linguist-generated
 xtask/generate/conformance/cases.ts linguist-generated
-xtask/generate/conformance/client/** linguist-generated
+xtask/generate/conformance/bindings/** linguist-generated
 xtask/generate/conformance/round-trips.txt linguist-generated

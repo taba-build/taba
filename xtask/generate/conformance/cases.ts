@@ -1,4 +1,4 @@
-import type * as $ from "./client/index.js";
+import type * as $ from "./bindings/index.js";
 
 // `Mine` as JSON.parse reads it from serde_json
 void ([

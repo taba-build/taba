@@ -39,7 +39,7 @@
     "node": ">=24"
   },
   "taba": {
-    "manifest": "../../xtask/clients/cli/Cargo.toml",
+    "manifest": "../../xtask/bindings/cli/Cargo.toml",
     "bindings": "src/taba",
     "prune": true,
     "format": {

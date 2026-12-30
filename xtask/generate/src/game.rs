@@ -412,7 +412,7 @@ pub fn cases() -> Cases {
         dug: 0,
         age: Age(0),
     };
-    let mut cases = Cases::new("./client/index.js");
+    let mut cases = Cases::new("./bindings/index.js");
     cases.output(&[Mine {
         ore: BTreeMap::from([("copper".to_owned(), 12)]),
         hauls: vec![(Generator::Drill, 1.5), (Generator::Furnace, f64::NAN)],

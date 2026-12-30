@@ -3,13 +3,13 @@
 // source definition does. `cargo xtask lint` checks both.
 import type { Transport } from "@taba-build/rpc";
 
-import { buy, exportSave, ticks } from "./client/generate/game/index.js";
-import { prices, sell } from "./client/generate/game/shop/index.js";
-import connect, { type generate } from "./client/index.js";
+import { buy, exportSave, ticks } from "./bindings/generate/game/index.js";
+import { prices, sell } from "./bindings/generate/game/shop/index.js";
+import connect, { type generate } from "./bindings/index.js";
 //     ^ source ../../../packages/rpc/src/session.ts export default function [connect]
-import { mock, ok } from "./client/test/vitest/index.js";
-//       ^ client/test/vitest/index.d.ts export declare const [mock]
-//       ^ source client/test/vitest/index.js export const [mock]
+import { mock, ok } from "./bindings/test/vitest/index.js";
+//       ^ bindings/test/vitest/index.d.ts export declare const [mock]
+//       ^ source bindings/test/vitest/index.js export const [mock]
 
 export function start(transport: Transport) {
   connect(transport);
@@ -26,7 +26,7 @@ export async function play(signal: AbortSignal): Promise<generate.game.Cart> {
     if (price.ok) console.log(price.value);
   }
   const stock: generate.game.shop.Generator.Input = { price: 40 };
-  //                         ^ client/index.d.ts declare namespace generate.game.[shop]
+  //                         ^ bindings/index.d.ts declare namespace generate.game.[shop]
   //                              ^ ../src/game.rs pub(super) struct [Generator]
   //                              ^ ../src/game.rs pub(super) struct [Generator]
   //                                                  ^ ../src/game.rs pub(super) [price]
