@@ -4,6 +4,9 @@
   "scripts": {
     "bindings": "node ../../../packages/cli/src/bin.ts sync"
   },
+  "devDependencies": {
+    "@taba-build/rpc": "workspace:*"
+  },
   "taba": {
     "manifest": "../../clients/conformance/Cargo.toml",
     "bindings": "client",

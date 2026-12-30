@@ -21,10 +21,18 @@
     "#taba/*": "./src/taba/*"
   },
   "exports": {
-    ".": "./dist/index.js",
-    "./tauri": "./dist/tauri.js",
-    "./__private/0.0.2": "./dist/__private.js",
-    "./vitest": "./dist/vitest.js"
+    ".": "./src/index.ts",
+    "./tauri": "./src/tauri.ts",
+    "./__private/0.0.2": "./src/__private.ts",
+    "./vitest": "./src/vitest.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.js",
+      "./tauri": "./dist/tauri.js",
+      "./__private/0.0.2": "./dist/__private.js",
+      "./vitest": "./dist/vitest.js"
+    }
   },
   "scripts": {
     "build": "tsc",

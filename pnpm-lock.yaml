@@ -234,6 +234,12 @@ importers:
         specifier: ^10.0.0
         version: 10.0.0
 
+  xtask/generate/conformance:
+    devDependencies:
+      '@taba-build/rpc':
+        specifier: workspace:*
+        version: link:../../../packages/rpc
+
 packages:
 
   '@jridgewell/gen-mapping@0.3.13':
