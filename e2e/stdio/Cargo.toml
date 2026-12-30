@@ -1,0 +1,15 @@
+[package]
+name = "stdio"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+
+[dependencies]
+futures-util.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+taba = { workspace = true, features = ["rpc"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt-multi-thread", "sync"] }
+
+[lints]
+workspace = true

@@ -19,6 +19,7 @@
     { "path": "packages/rpc" },
     { "path": "packages/rpc/tsconfig.test.json" },
     { "path": "crates/taba-build" },
+    { "path": "e2e/stdio" },
     { "path": "xtask" },
     { "path": "xtask/generate/conformance" }
   ]

@@ -1,0 +1,12 @@
+[package]
+name = "stdio-bindings"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+
+[build-dependencies]
+stdio = { path = "../../../e2e/stdio" }
+taba-build = { workspace = true, features = ["typescript"] }
+
+[lints]
+workspace = true

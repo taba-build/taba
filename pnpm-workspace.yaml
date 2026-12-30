@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - e2e/*
   - xtask
   - xtask/generate/conformance
 trustPolicy: no-downgrade

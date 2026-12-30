@@ -1,8 +1,10 @@
 * text=auto eol=lf
 
-# generated files
+# bindings, from `pnpm run bindings`
 packages/cli/src/taba/** linguist-generated
 packages/rpc/src/taba/** linguist-generated
-xtask/generate/conformance/cases.ts linguist-generated
 xtask/generate/conformance/bindings/** linguist-generated
+
+# conformance tests, from `cargo run --package generate`
+xtask/generate/conformance/cases.ts linguist-generated
 xtask/generate/conformance/round-trips.txt linguist-generated

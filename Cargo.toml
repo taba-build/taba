@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask", "xtask/generate", "xtask/bindings/*"]
+members = ["crates/*", "e2e/*", "xtask", "xtask/generate", "xtask/bindings/*"]
 default-members = ["crates/*"]
 
 [workspace.dependencies]
