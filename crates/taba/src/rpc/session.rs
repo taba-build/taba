@@ -150,7 +150,7 @@ mod tests {
     use tokio::{
         runtime::{Builder, Runtime},
         task::yield_now,
-        time::{sleep, timeout},
+        time::timeout,
     };
 
     use super::Session;
@@ -184,11 +184,10 @@ mod tests {
         }
 
         /// The next answer as JSON, or why there's none.
-        ///
-        /// The runtime's clock is [paused](tokio::time::pause), so the timeout fires only when
-        /// no task can post an answer.
         fn poll(&self) -> String {
             let poll = self.session.poll();
+
+            // without this, a missing answer hangs the test. the clock is paused, so it's instant
             let poll = async { timeout(Duration::from_secs(1), poll).await };
             match self.runtime.block_on(poll) {
                 Ok(Ok(answer)) => serde_json::to_string(&answer).unwrap(),
@@ -249,28 +248,6 @@ mod tests {
         async iterator 0 got another `Next` before answering the last one
         this session has ended
         ");
-    }
-
-    #[test]
-    fn a_cancel_drops_a_finished_answer() {
-        let buy = |_: Buy| ready(Ok(10));
-        let builder = Router::builder([Procedures::new().declare::<Buy>()]);
-        let mut backend = Backend::new(builder.handle(buy).build().unwrap());
-        let batch = json!([
-            { "id": 0, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
-            { "id": 1, "ask": { "kind": "Call", "value": "taba::rpc::tests::Buy" } }, { "generator": "Drill" },
-        ]);
-        backend.send(batch);
-
-        // let both calls finish before anyone polls
-        backend.runtime.block_on(async { sleep(Duration::from_secs(1)).await });
-        backend.send(json!([{ "id": 1, "ask": { "kind": "Cancel" } }]));
-
-        let answers = [backend.poll(), backend.poll()];
-        insta::assert_snapshot!(answers.join("\n"), @r#"
-        {"id":0,"reply":{"kind":"Call","value":{"kind":"Ok","value":10}}}
-        no answer is coming
-        "#);
     }
 
     #[test]

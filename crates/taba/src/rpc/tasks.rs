@@ -139,3 +139,33 @@ impl fmt::Debug for Tasks {
         f.debug_struct("Tasks").finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+    use core::future::ready;
+
+    use futures_util::FutureExt;
+    use tokio::{runtime::Handle, task::yield_now};
+
+    use super::Tasks;
+    use crate::rpc::wire::{Outcome, SafeInteger};
+
+    #[tokio::test]
+    async fn a_cancel_drops_a_finished_answer() {
+        let [kept, canceled]: [SafeInteger; 2] = serde_json::from_str("[0, 1]").unwrap();
+        let mut tasks = Tasks::default();
+        tasks.call(kept, ready(Outcome::Ok(Box::default())));
+        tasks.call(canceled, ready(Outcome::Ok(Box::default())));
+
+        // let everything finish so we aren't testing canceling a running one
+        while Handle::current().metrics().num_alive_tasks() > 0 {
+            yield_now().await;
+        }
+
+        tasks.cancel(canceled);
+        let mut answered = || tasks.answer().now_or_never().map(|answer| answer.id);
+        assert_eq!(answered(), Some(kept));
+        assert_eq!(answered(), None);
+    }
+}
